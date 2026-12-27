@@ -378,7 +378,7 @@ print(via(s)===s,calls);
 #[test]
 fn linked_replacement_preserves_old_links_and_replays_guards() {
     use super::super::packed::tests::run;
-    let mut source = String::from("var UpperBound=0;");
+    let mut source = String::from("var parseFloat=0;");
     source.extend((0..70).map(|i| format!("var pad{i}={i};")));
     let (setup, _) = crate::arch::forward::indexed::EXAMPLE
         .split_once("store.put(a);")
@@ -393,7 +393,7 @@ Sink.prototype.accept=function(x){
     if(x!=null)return x;
     if(this.wait!=null){
         var k=this.wait.key;
-        if(k<UpperBound){
+        if(k<parseFloat){
             if(this.block!=null)return this.block;
         }else{
             var entry=this.wait;
@@ -417,28 +417,28 @@ Session.prototype.send=function(){
 function via(s){let out;for(let i=0;i<3;i++)out=s.send();return out;}
 var sink=new Sink(store),s=new Session(sink);
 sink.wait=a;
-UpperBound=1;
+parseFloat=1;
 sink.accept(null);
-UpperBound=0;
+parseFloat=0;
 sink.accept(null);
 sink.accept(null);
 for(let i=0;i<50;i++){
     g.first=null;
     a.next=b;b.next=null;sink.wait=a;
-    UpperBound=0;
+    parseFloat=0;
     if(via(s)!==other||sink.wait!==null||g.first!==a||a.next!==b)throw 1;
     sink.wait=c;
-    UpperBound=1;
+    parseFloat=1;
     if(via(s)!==other||sink.wait!==c)throw 2;
 }
 print(store.count,g.flags,other.flags);
 sink.block=42;print(via(s),sink.wait===c);
-sink.block=undefined;UpperBound=0.5;print(via(s)===other,sink.wait===c);
-c.key=-1;UpperBound=0;print(via(s)===other,sink.wait===c);
+sink.block=undefined;parseFloat=0.5;print(via(s)===other,sink.wait===c);
+c.key=-1;parseFloat=0;print(via(s)===other,sink.wait===c);
 var calls=0;
-UpperBound={valueOf(){calls++;sink.block=17;return 1;}};
+parseFloat={valueOf(){calls++;sink.block=17;return 1;}};
 print(via(s),calls);
-UpperBound=0;g.first=null;sink.wait=a;a.next=b;
+parseFloat=0;g.first=null;sink.wait=a;a.next=b;
 Object.defineProperty(store.slots,"0",{get(){
     calls++;
     print(sink.wait===b,sink.wait===null);
@@ -452,10 +452,10 @@ Object.defineProperty(b,"key",{get(){calls++;throw 11;}});
 try{via(s);}catch(e){print(e,calls,sink.wait===b);}
 "#,
     );
-    // Script globals are ordered by name. UpperBound occupies an inline
-    // slot and gate an overflow slot. Also exercise the ordinary fallback
-    // when the comparison limit is beyond the inline capacity.
-    let overflow = source.replace("UpperBound", "limit");
+    // The comparison limit reuses a built-in name, so it has an inline
+    // slot in every build. gate has an overflow slot. Also exercise the
+    // ordinary fallback when the limit is beyond the inline capacity.
+    let overflow = source.replace("parseFloat", "limit");
     for step in [1, 11, u64::MAX] {
         assert_eq!(run(&overflow, step, false), run(&overflow, step, true));
     }
