@@ -142,11 +142,72 @@ LN_LEAF int64_t ln_item_integer(const uint8_t *cage, const uint8_t *p, uint32_t 
 LN_LEAF_STORE uint32_t ln_item_value(const uint8_t *p, uint32_t n, uint32_t type, uint64_t i) {
     LN_VM;
     if (i >= n) return SV_EMPTY;
+    if (type == LT_DOUBLES) return ln_small(vm, u64_to_f64(LN_ITEM64(p, i)));
     if (type == LT_VALUES) return LN_ITEM(p, i);
     if (type == LT_TEXT) return ln_unit_text(vm, p[i]);
     if (type == LT_BYTES) return SMI(p[i]);
     uint64_t w = type >= LT_VIEW ? ln_item_number(cage, p, n, type, i) : ETAG_EMPTY;
     return w < FIRST_TAG_BITS ? ln_small(vm, u64_to_f64(w)) : SV_EMPTY;
+}
+/* Cold batch boxer for loop exits: stores into `out[0..n-1]` (rooted in `S`) and returns 0 on error, 1 without GC, 2 if `ln_box` ran. */
+LN_COLD uint32_t ln_box_many(LRoot *out, const double *vals, uint32_t n) {
+    LN_VM;
+    uint32_t rc = 1u;
+    for (uint32_t i = 0; i < n; i++) out[i].v = SV_UNDEFINED;
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t v = ln_small(vm, vals[i]);
+        if (UNLIKELY(v == SV_EMPTY)) {
+            rc = 2u;
+            v = ln_box(out + n, vals[i]);
+            if (UNLIKELY(v == SV_EMPTY)) return 0u;
+        }
+        out[i].v = v;
+    }
+    return rc;
+}
+/* Fast Math.min/Math.max for 2 BoxedDouble/mixed numeric args with zero allocation. */
+LN_LEAF uint32_t ln_math_minmax_f64(uint32_t max, uint32_t a0, uint32_t a1) {
+    LN_VM;
+    double p, q;
+    if (!ln_f64(cage, a0, &p) || !ln_f64(cage, a1, &q)) return SV_EMPTY;
+    if (p != p) return a0;
+    if (q != q) return a1;
+    if (p == q) return (max ? f64_to_u64(p) < f64_to_u64(q) : f64_to_u64(p) > f64_to_u64(q)) ? a0 : a1;
+    return (max ? p > q : p < q) ? a0 : a1;
+}
+/* Append `argc` numeric arguments to a `CELL_DOUBLE_ARRAY` (or convert a small fresh `CELL_SV_ARRAY` on BoxedDouble). */
+LN_LEAF_STORE uint32_t ln_push_doubles(uint32_t o, uint64_t h, uint32_t st, uint32_t n, const uint32_t *args, uint32_t argc) {
+    LN_VM;
+    uint32_t kind = (uint16_t)(h >> 16);
+    if (kind == 0u && LIKELY((uint8_t)LH(st) == CELL_DOUBLE_ARRAY) && LIKELY(n + argc < (1u << 28) - 256u)) {
+        double ds[8];
+        if (LIKELY(argc <= 8u)) {
+            uint32_t j = 0;
+            for (; j < argc && LIKELY(ln_f64(cage, args[j], &ds[j])); j++) {}
+            if (LIKELY(j == argc)) {
+                if (UNLIKELY(n + argc > LH(st) >> 32)) {
+                    uint32_t cap = n < 4u ? 8u : n * 2u;
+                    if (n + argc > cap || (st = ln_roomier(vm, o, st, n, 8u, CELL_DOUBLE_ARRAY)) == 0) return SV_EMPTY;
+                }
+                for (j = 0; j < argc; j++) LW(st + 16u + (n + j) * 8u) = f64_to_u64(ds[j]);
+                LF(st + OFF_SVA_LEN) = n + argc;
+                LH(o) = h + ((uint64_t)argc << 32);
+                return SMI(n + argc);
+            }
+        }
+    } else if (kind == 1u && n == 0u && argc <= 4u && argc <= (LH(st) >> 33) && ln_young(vm, st)) {
+        double ds[4];
+        uint32_t j = 0;
+        for (; j < argc && LIKELY(ln_f64(cage, args[j], &ds[j])); j++) {}
+        if (LIKELY(j == argc)) {
+            for (j = 0; j < argc; j++) LW(st + 16u + j * 8u) = f64_to_u64(ds[j]);
+            LW(st) = CELL_DOUBLE_ARRAY | (LH(st) >> 33 << 32);
+            LF(st + OFF_SVA_LEN) = argc;
+            LH(o) = CELL_ARRAY | (h & 0xff00u) | ((uint64_t)argc << 32);
+            return SMI(argc);
+        }
+    }
+    return SV_EMPTY;
 }
 /* Append to the array `o` with the `n` elements at `p`, when it has room for one more. */
 LN_IN int ln_item_next(uint8_t *cage, uint32_t o, uint8_t *p, uint32_t n) {
@@ -154,6 +215,21 @@ LN_IN int ln_item_next(uint8_t *cage, uint32_t o, uint8_t *p, uint32_t n) {
     LN_ITEM(p - OFF_SVA_SLOTS + OFF_SVA_LEN, 0) = n + 1u;
     LH(o) = (uint32_t)LH(o) | ((uint64_t)(n + 1u) << 32);
     return 1;
+}
+/* Append two elements to the array `o` with `n` elements at `p`, when it has room for both. */
+LN_IN int ln_item_next2(uint8_t *cage, uint32_t o, uint8_t *p, uint32_t n) {
+    if (UNLIKELY(n + 2u > (uint32_t)(((LHead *)(p - OFF_SVA_SLOTS))->v >> 32))) return 0;
+    LN_ITEM(p - OFF_SVA_SLOTS + OFF_SVA_LEN, 0) = n + 2u;
+    LH(o) = (uint32_t)LH(o) | ((uint64_t)(n + 2u) << 32);
+    return 1;
+}
+/* Strict equality where either operand may be lazily unboxed (`v == SV_EMPTY` -> value is in `d`). */
+LN_IN uint32_t ln_seq_num(VmState *vm, uint32_t a, double da, uint32_t b, double db) {
+    const uint8_t *cage = LN_CAGE;
+    if (a == SV_EMPTY && b == SV_EMPTY) return da == db;
+    if (LIKELY(a != SV_EMPTY && b != SV_EMPTY)) return ln_seq(vm, a, b);
+    double p, q;
+    return ln_number(cage, a, da, &p) && ln_number(cage, b, db, &q) && p == q;
 }
 /* Take the last of its `n` elements away. */
 LN_IN void ln_item_last(uint8_t *cage, uint32_t o, uint8_t *p, uint32_t n) {

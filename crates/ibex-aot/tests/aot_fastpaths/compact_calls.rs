@@ -1414,3 +1414,59 @@ run();
     assert!(c.contains("lq_split("), "expected lq_split in generated C");
     super::in_op::check_parity("compact_async_gen_drain_split", &src);
 }
+
+#[test]
+fn aot_compact_calls_double_push2_seq_minmax_and_box_many_ubsan() {
+    let src = large(r#"
+function pushPairs(coords, n) {
+    const pts = [];
+    for (let i = 0; i < n; i++) pts.push(coords[i * 2], coords[i * 2 + 1]);
+    return pts;
+}
+function dedupPairs(pts) {
+    let same = 0;
+    for (let i = 0; i < pts.length; i += 2) {
+        const j = (i + 2) % pts.length;
+        if (pts[i] === pts[j] && pts[i + 1] === pts[j + 1]) same++;
+    }
+    return same;
+}
+function minmaxBox(a, b) {
+    return [Math.min(a, b), Math.max(a, b)];
+}
+function cmpZero(p, q) {
+    const a = p * q;
+    return [a === 0, a !== 0, a === "0", a * 2].join(":");
+}
+function bailDoubles(xs, bad) {
+    let a = 0.25, b = 1.5, c = 2.75, sum = 0;
+    for (let i = 0; i < xs.length; i++) {
+        const v = xs[i];
+        a += v * 0.5;
+        b += v * 1.25;
+        c += v * 0.125;
+        if (a === "nope") sum += 100;
+        if (i === bad) sum += Number(xs[i]);
+        else sum += a + b + c;
+    }
+    return [a, b, c, sum];
+}
+const coords = new Float64Array([1.25, 2.5, 1.25, 2.5, -0.0, 0.0, 0.0, -0.0, NaN, NaN, 3.5, 4.75]);
+const pts = pushPairs(coords, 6);
+const mixed = [1.5, "1.5", -0.0, 0, NaN, NaN, 1.5, 1.5];
+const mm = [
+    minmaxBox(1.5, 2.5), minmaxBox(2.5, 1.5), minmaxBox(-0.0, 0.0), minmaxBox(0.0, -0.0),
+    minmaxBox(NaN, 1.5), minmaxBox(1.5, NaN), minmaxBox(3, 1.5), minmaxBox(1.5, 3),
+].map(([lo, hi]) => (Object.is(lo, -0) ? "-0" : String(lo)) + "/" + (Object.is(hi, -0) ? "-0" : String(hi)));
+const direct = [];
+for (let i = 0; i < 12; i++) direct.push(i + 0.25, i + 0.75);
+const b1 = bailDoubles([1.5, 2.5, 3.5, "4.5", 5.5], 3);
+const cz = [cmpZero(0.5, 0), cmpZero(-0.5, 0), cmpZero(0.5, 1.5), cmpZero(NaN, 0)].join(";");
+print([pts.length, dedupPairs(pts), dedupPairs(mixed), direct.length, mm.join(","), b1.join(","), cz].join("|"));
+"#);
+    let c = ibex_aot::emit_c_module(&compile_js(&src)).unwrap();
+    assert!(c.contains("ln_item_next2("), "expected ln_item_next2 in generated C");
+    assert!(c.contains("ln_seq_num("), "expected ln_seq_num in generated C");
+    assert!(c.contains("ln_box_many("), "expected ln_box_many in generated C");
+    super::in_op::check_parity("compact_double_push2_seq_minmax", &src);
+}

@@ -541,9 +541,8 @@ impl Lean<'_> {
     /// Does instruction `i` take the number in `reg` without a box?
     fn reads_number(&self, i: usize, reg: u8) -> bool {
         match self.fa.insts[i].op {
-            Op::Add { .. } | Op::AddN { .. } | Op::Sub { .. } | Op::SubN { .. } | Op::Mul { .. } | Op::MulN { .. } | Op::Div { .. } | Op::DivN { .. } | Op::Mod { .. }
-            | Op::BitAnd { .. } | Op::BitOr { .. } | Op::BitXor { .. } | Op::Shl { .. } | Op::Shr { .. } | Op::UShr { .. } | Op::AddI8N { .. } | Op::BitAndI8N { .. } | Op::BitAndU16N { .. }
-            | Op::ShlI8 { .. } | Op::ShrI8 { .. } | Op::UShrI8 { .. } | Op::Neg { .. } | Op::Lt { .. } | Op::Le { .. } | Op::Gt { .. } | Op::Ge { .. } | Op::JLess { .. } | Op::JLessN { .. } | Op::JLeN { .. } => true,
+            Op::Add { .. } | Op::AddN { .. } | Op::Sub { .. } | Op::SubN { .. } | Op::Mul { .. } | Op::MulN { .. } | Op::Div { .. } | Op::DivN { .. } | Op::Mod { .. } | Op::BitAnd { .. } | Op::BitOr { .. } | Op::BitXor { .. } | Op::Shl { .. } | Op::Shr { .. } | Op::UShr { .. } | Op::AddI8N { .. } | Op::BitAndI8N { .. } | Op::BitAndU16N { .. } | Op::ShlI8 { .. } | Op::ShrI8 { .. } | Op::UShrI8 { .. } | Op::Neg { .. } | Op::Lt { .. } | Op::Le { .. } | Op::Gt { .. } | Op::Ge { .. } | Op::JLess { .. } | Op::JLessN { .. } | Op::JLeN { .. } => true,
+            Op::StrictEq { a, b, .. } | Op::StrictNeq { a, b, .. } | Op::JStrictEq { a, b, .. } | Op::JStrictNeq { a, b, .. } => self.numeric_eq(i, reg, a, b),
             Op::Mov { dst, .. } => self.unboxed.contains(&self.webs.output[i][&dst]),
             Op::PutByVal { obj, key, val } => reg == val && reg != obj && reg != key,
             _ => self.numeric_call(i).is_some_and(|(callee, this, args, _)| args.contains(&reg) && callee != Some(reg) && this != Some(reg)),
@@ -589,7 +588,7 @@ impl Lean<'_> {
             if matches!(op, Op::Mov { .. }) { continue; }
             let result = match op {
                 _ if let Some((.., dst)) = self.numeric_call(i) => Some(dst),
-                Op::Lt { .. } | Op::Le { .. } | Op::Gt { .. } | Op::Ge { .. }
+                Op::Lt { .. } | Op::Le { .. } | Op::Gt { .. } | Op::Ge { .. } | Op::StrictEq { .. } | Op::StrictNeq { .. }
                     | Op::BitAnd { .. } | Op::BitOr { .. } | Op::BitXor { .. } | Op::Shl { .. } | Op::Shr { .. } | Op::UShr { .. }
                     | Op::BitAndI8N { .. } | Op::BitAndU16N { .. } | Op::ShlI8 { .. } | Op::ShrI8 { .. } | Op::UShrI8 { .. } => None,
                 // An element of an array of numbers, unless anything else reads it.
@@ -692,6 +691,7 @@ impl Lean<'_> {
     /// `a === b` before instruction `i`. The name of a type is not worth making to compare it.
     fn strict_eq(&self, i: usize, a: u8, b: u8) -> String {
         self.type_test(i, a, b).or_else(|| self.type_test(i, b, a)).or_else(|| self.text_test(i, a, b)).or_else(|| self.text_test(i, b, a))
+            .or_else(|| self.unboxed_eq(i, a, b))
             .or_else(|| self.number_test(i, a, b)).or_else(|| self.number_test(i, b, a))
             .unwrap_or_else(|| if !kinds::is_deep(self.kind(i, a), self.kind(i, b)) { format!("({} == {})", self.u(i, a), self.u(i, b)) } else { format!("ln_seq(vm, {}, {})", self.u(i, a), self.u(i, b)) })
     }

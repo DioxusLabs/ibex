@@ -45,8 +45,8 @@ LN_IN uint32_t ln_simple(VmState *vm, uint32_t bid, uint32_t tv, uint32_t a0, ui
         int32_t i = (int32_t)d;
         return SMI(bid == BID_MATH_CEIL ? i + (d > i) : bid == BID_MATH_ROUND ? i + (d - i >= 0.5) : i);
     }
-    case BID_MATH_MAX: return argc == 2u && SMI2(a0, a1) ? ((int32_t)a0 > (int32_t)a1 ? a0 : a1) : SV_EMPTY;
-    case BID_MATH_MIN: return argc == 2u && SMI2(a0, a1) ? ((int32_t)a0 < (int32_t)a1 ? a0 : a1) : SV_EMPTY;
+    case BID_MATH_MAX: return argc == 2u ? (LIKELY(SMI2(a0, a1)) ? ((int32_t)a0 > (int32_t)a1 ? a0 : a1) : ln_math_minmax_f64(1u, a0, a1)) : SV_EMPTY;
+    case BID_MATH_MIN: return argc == 2u ? (LIKELY(SMI2(a0, a1)) ? ((int32_t)a0 < (int32_t)a1 ? a0 : a1) : ln_math_minmax_f64(0u, a0, a1)) : SV_EMPTY;
     case BID_ARRAY_PUSH: return argc == 1u && ln_kind(cage, tv, CELL_ARRAY) ? lq_push(tv, a0) : SV_EMPTY;
     case BID_ARRAY_IS_ARRAY: return ln_is_array(vm, a0);
     default: return SV_EMPTY;
@@ -883,6 +883,7 @@ LN_NI uint32_t ln_push_all(LRoot *top, uint32_t cv, uint32_t o, const uint32_t *
             }
             while (i != 0) LF(st + OFF_SVA_SLOTS + (n + --i) * 4u) = SV_EMPTY;
         }
+        if ((h & (UINT64_C(0xf8000000000000ff) | FLAG_FROZEN | FLAG_ARRAY_HAS_INDEX_PROPS)) == CELL_ARRAY && (n = ln_push_doubles(o, h, st, n, args, argc)) != SV_EMPTY) return n;
     }
     if (LIKELY(cv == ln_fn[LQ_push]) && LIKELY(ln_kind(cage, o, CELL_ARRAY))) while (i < argc && (n = lq_push(o, args[i])) != SV_EMPTY) i++;
     /* What is in the array stays there: the builtin appends the rest. */

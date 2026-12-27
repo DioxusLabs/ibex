@@ -284,7 +284,17 @@ LN_LEAF_STORE uint32_t ln_extend_far(uint32_t o, uint32_t v) {
     uint64_t h = LH(o);
     uint32_t n = (uint32_t)(h >> 32), st = LF(o + OFF_ARR_STORAGE), to;
     if (UNLIKELY(n >= (1u << 28) - 256u)) return SV_EMPTY;
-    if (UNLIKELY((h & (UINT64_C(0xffff00ff) | FLAG_FROZEN | FLAG_ARRAY_HAS_INDEX_PROPS)) != (CELL_ARRAY | (1u << 16)))) return ln_extend_numbers(o, v);
+    if ((h & (UINT64_C(0xffff00ff) | FLAG_FROZEN | FLAG_ARRAY_HAS_INDEX_PROPS)) != (CELL_ARRAY | (1u << 16))) {
+        double d;
+        if (LIKELY((h & (UINT64_C(0xffff00ff) | FLAG_FROZEN | FLAG_ARRAY_HAS_INDEX_PROPS)) == CELL_ARRAY)
+            && LIKELY((uint8_t)LH(st) == CELL_DOUBLE_ARRAY) && LIKELY(n < LH(st) >> 32) && LIKELY(ln_f64(cage, v, &d))) {
+            LW(st + 16u + n * 8u) = f64_to_u64(d);
+            LF(st + OFF_SVA_LEN) = n + 1u;
+            LH(o) = h + (UINT64_C(1) << 32);
+            return SMI(n + 1u);
+        }
+        return ln_extend_numbers(o, v);
+    }
     if (TAG(v) == STAG_BOXED_DOUBLE && n <= 8u && n < LH(st) >> 33 && ln_young(vm, st) && (to = ln_extend_double(o, v)) != SV_EMPTY) return to;
     if (n >= LH(st) >> 32) { if ((st = ln_roomier(vm, o, st, n, 4u, CELL_SV_ARRAY)) == 0) return SV_EMPTY; }
     else if (UNLIKELY(!ln_takes(vm, st, LH(st), v))) return SV_EMPTY;
@@ -1291,7 +1301,7 @@ LN_IN uint32_t ln_cmp(uint32_t op, uint32_t a, uint32_t b) {
 }
 LN_IN uint32_t ln_cmp_num(const uint8_t *cage, uint32_t op, uint32_t a, uint32_t b) {
     int32_t p = (int32_t)a, q = (int32_t)b;
-    if (LIKELY(SMI2(a, b))) return op == 0 ? p < q : op == 1 ? p <= q : op == 2 ? p > q : p >= q;
+    if (SMI2(a, b)) return op == 0 ? p < q : op == 1 ? p <= q : op == 2 ? p > q : p >= q;
     double x, y;
     if (LIKELY(ln_f64(cage, a, &x) && ln_f64(cage, b, &y))) return op == 0 ? x < y : op == 1 ? x <= y : op == 2 ? x > y : x >= y;
     return 3;
