@@ -343,3 +343,27 @@ fn shared_literals_keep_array_callback_fuel() {
         }
     }
 }
+
+/// Turning a loop counter into an i32 leaves it with integer and f64 users. `i >>> 0` is an integer
+/// user, but it was once given the f64 copy, and then read whatever was in the integer register.
+#[test]
+fn narrowed_counters_keep_integer_and_float_users_apart() {
+    for (body, expected) in [
+        ("for (let i = 0; i < 5; i++) out[i] = (i >>> 0) + i;", "0,2,4,6,8,0,0,0"),
+        ("for (let i = 0; i < 5; i++) out[i] = (i >>> 0) * 0.5;", "0,0.5,1,1.5,2,0,0,0"),
+        ("for (let i = 0; i < 5; i++) out[i] = (i >>> 32) / 2 + (i | 0) + i / 4;", "0,1.75,3.5,5.25,7,0,0,0"),
+        ("let i = 0; for (; i < 5; i++) out[i] = (~i >>> 0) - i; out[5] = (i >>> 0) + i;", "4294967295,4294967293,4294967291,4294967289,4294967287,10,0,0"),
+        ("for (let i = 4; i >= 0; i--) out[i] = (i >>> 0) + i;", "0,2,4,6,8,0,0,0"),
+        ("for (let i = 0; i < 5; i++) for (let j = 0; j < 3; j++) out[i] += (j >>> 0) + (i >>> 0) + j;", "6,9,12,15,18,0,0,0"),
+    ] {
+        let src = format!(
+            "function f(out) {{ {body} }} let s; for (let k = 0; k < 40; k++) {{ const o = new Float64Array(8); f(o); s = o.join(); }} s;"
+        );
+        let (out, fuel) = run_interp(&src, None, false);
+        assert!(out.contains(expected), "{body}: {out}");
+        for hot in [1, 5, 20] {
+            let (jit_out, jit_fuel, _) = run_jit(&src, hot, false, true);
+            assert_eq!((&jit_out, jit_fuel), (&out, fuel), "hot={hot}: {body}");
+        }
+    }
+}

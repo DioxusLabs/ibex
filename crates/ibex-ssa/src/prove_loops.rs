@@ -431,7 +431,6 @@ pub(crate) fn narrow_counted_i32_loops(hir: &mut HirFunction, idom: &[Option<usi
                 };
                 hir.insts[c_iid.0 as usize].ty = crate::hir::ValueType::i32_range(init_k, i32::MAX);
             }
-            let next_iid = hir.val_to_inst[next_v.0 as usize];
             // d) Rewrite `cmp_val` from `F64Cmp(Lt, var, lim)` -> `I32Cmp(Lt, var, lim_i32_val)`!
             let cmp_iid = hir.val_to_inst[cmp_val.0 as usize];
             let cmp_lhs = match hir.insts[cmp_iid.0 as usize].op {
@@ -504,9 +503,6 @@ pub(crate) fn narrow_counted_i32_loops(hir: &mut HirFunction, idom: &[Option<usi
                     }
                 }
             }
-            if rep.iter().any(Option::is_some) {
-                apply_replacements(hir, &rep);
-            }
             if next_escapes_on_back_exit {
                 let bpc = hir.blocks[back_bb].bc_pc;
                 let nf = hir.emit(
@@ -553,37 +549,10 @@ pub(crate) fn narrow_counted_i32_loops(hir: &mut HirFunction, idom: &[Option<usi
                 });
                 for idx in 0..hir.insts.len() {
                     if idx == f_id.0 as usize
-                        || idx == next_iid.0 as usize
                         || idx == cmp_iid.0 as usize
+                        || chain_vals.contains(&hir.insts[idx].val)
                         || hir.insts[idx].dead
                     {
-                        continue;
-                    }
-                    // @ref LLP 0032.003#2.2 — for a[i] = i only the value needs widening.
-                    if let HirOp::StorePackedDoubleElem { val, .. }
-                        | HirOp::StoreTypedArrayElem { val, .. }
-                        | HirOp::StoreTaElemSilentOob { val, .. }
-                        | HirOp::StoreTaElemFast { val, .. } = &mut hir.insts[idx].op
-                    {
-                        if *val == pval {
-                            *val = f_val;
-                        }
-                        continue;
-                    }
-                    // Integer consumers (including an existing conversion) still use pval.
-                    if matches!(
-                        hir.insts[idx].op,
-                        HirOp::LoadTypedArrayElem { .. }
-                            | HirOp::LoadPackedDoubleElem { .. }
-                            | HirOp::LoadArrayRef { .. }
-                            | HirOp::LoadPackedValuesElem { .. }
-                            | HirOp::LoadTaElemFast { .. }
-                            | HirOp::I32ToF64(_)
-                            | HirOp::GuardBounds { .. }
-                            | HirOp::InlineStrCharCode { .. }
-                            | HirOp::I32Bin { .. }
-                            | HirOp::I32Cmp { .. }
-                    ) {
                         continue;
                     }
                     hir.insts[idx].op.rewrite_uses(|u| {
@@ -623,6 +592,12 @@ pub(crate) fn narrow_counted_i32_loops(hir: &mut HirFunction, idom: &[Option<usi
                     }
                 }
                 hir.blocks[hdr].insts.insert(0, f_id);
+            }
+            // Only now drop the conversions. Every use rewritten above wanted an f64. Earlier, the
+            // integer consumers that these replacements create would have been given one too.
+            if rep.iter().any(Option::is_some) {
+                rep.resize(hir.val_to_inst.len(), None);
+                apply_replacements(hir, &rep);
             }
         }
     }
