@@ -22,8 +22,8 @@ use ibex_heap::{
 };
 use ibex_value::{HeapPtr32, SmallValue, Value};
 
-#[cfg(feature = "host-source-text")]
 mod source_put;
+pub(crate) use source_put::generated as put_generated;
 #[cfg(feature = "host-source-text")]
 pub(crate) use source_put::sloppy as non_strict_source;
 
@@ -1294,6 +1294,11 @@ pub unsafe extern "C" fn ibex_slow_put_by_val(state: *mut VmState, obj_raw: u64,
     };
     #[cfg(not(feature = "host-source-text"))]
     let strict = true;
+    put_by_val(vm, obj, key, val, strict)
+}
+
+/// A keyed store that fills the shared caches. Without `strict` a refused store is ignored.
+fn put_by_val(vm: &mut Vm, obj: Value, key: Value, val: Value, strict: bool) -> i32 {
     if obj.is_null() || obj.is_undefined() {
         let err = vm.make_type_error("Cannot set properties of null or undefined");
         set_throw(vm, err);

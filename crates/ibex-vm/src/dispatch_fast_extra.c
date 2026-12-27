@@ -10,6 +10,7 @@
 
 #include "dispatch_abi.h"
 #include "dispatch_fast_inline.h"
+#include "dispatch_mega_put.h"
 
 #define COLL_BUCKET_TOMB (((uint32_t)(-1) << 3) | 4u)
 
@@ -1289,6 +1290,52 @@ int ibex_try_put_by_val_int_fast(
         return 1;
     }
     return 0;
+}
+
+/* A keyed store by non-strict generated code. The caches hold only stores that
+ * succeed, so strictness matters after a miss.
+ * @ref LLP 0019.003#6-source-loader — generated code shares the strict caches. */
+int ibex_try_put_generated_fast(VmState *vm, uint8_t *cage, uint64_t ov, uint64_t kv, uint64_t vv) {
+    if (__builtin_expect((ov & PTAG_MASK) != PTAG_OBJECT, 0)) return 0;
+    uint32_t off = (uint32_t)ov, idx;
+    uint8_t *obj = cage + off;
+    uint64_t hdr; memcpy(&hdr, obj, 8);
+    uint32_t meta = (uint32_t)hdr, extra = (uint32_t)(hdr >> 32), kind = meta & 0xffu;
+    if ((kv & PTAG_MASK) == PTAG_STRING) {
+        if (__builtin_expect((meta & (0xffu | FLAG_FROZEN)) != CELL_OBJECT, 0)) return 0;
+        const ByValEntry *be = inline_by_val_lookup_2way(vm, cage, vm->by_val_put, extra, (uint32_t)kv);
+        return be != NULL && inline_by_val_put_apply(vm, cage, off, obj, meta, be, vv);
+    }
+    if ((kv & ETAG_MASK) == ETAG_SYMBOL) {
+        uint32_t sym = (uint32_t)kv;
+        return kind == CELL_OBJECT && sym < 0x7fffffffu
+            && inline_mega_put_key(vm, cage, off, obj, meta, extra, sym | 0x80000000u, vv);
+    }
+    if (kv >= FIRST_TAG_BITS) return 0;
+    if (kv < UINT64_C(0x41e0000000000000) && decode_nonnegative_index(u64_to_f64(kv), &idx)) {
+        if (idx < extra) {
+            if (kind == CELL_TYPED_ARRAY) return inline_ta_put(vm, cage, obj, meta, idx, vv);
+            if (kind == CELL_ARRAY && (meta & (FLAG_FROZEN | FLAG_ARRAY_HAS_INDEX_PROPS)) == 0u) {
+                uint32_t st; memcpy(&st, obj + 12, 4);
+                if (st == 0u) return 0;
+                uint16_t ek = (uint16_t)(meta >> 16);
+                if (ek == 0u && vv < FIRST_TAG_BITS) {
+                    uint32_t len; memcpy(&len, cage + st + 8, 4);
+                    if (idx >= len) return 0;
+                    memcpy(cage + st + 16 + (size_t)idx * 8u, &vv, 8);
+                    return 1;
+                }
+                return (ek == 1u || ek == 2u) && inline_arr_sv_put_fast(vm, cage, obj, ek, st, idx, vv);
+            }
+        } else if (idx == extra && (meta & (0xffu | FLAG_FROZEN | FLAG_ARRAY_HAS_INDEX_PROPS)) == CELL_ARRAY) {
+            return ibex_try_put_arr_append(vm, cage, off, obj, meta, extra, vv);
+        }
+        if (kind == CELL_OBJECT && idx < 0x7fff0000u) {
+            const ByValEntry *be = inline_by_val_lookup_raw_2way(vm->by_val_put, extra, 0x80000000u | idx);
+            if (be != NULL && inline_by_val_put_apply(vm, cage, off, obj, meta, be, vv)) return 1;
+        }
+    }
+    return ibex_try_put_by_val_int_fast(vm, cage, ov, kv, vv);
 }
 
 int ibex_try_array_join_double_fast(

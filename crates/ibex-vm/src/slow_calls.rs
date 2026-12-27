@@ -248,17 +248,11 @@ pub unsafe extern "C" fn ibex_slow_sloppy_set(
 ) -> i32 {
     let mut vm_guard = unsafe { vm_from_state(state) };
     let vm: &mut Vm = &mut vm_guard;
-    let res = crate::classic::sloppy_set_fast(vm, Value(obj_raw), Value(key_raw), Value(val_raw));
+    let status = crate::classic::sloppy_set(vm, Value(obj_raw), Value(key_raw), Value(val_raw));
     if vm.heap.remembered_overflow {
         vm.state.nursery_end = vm.state.nursery_ptr;
     }
-    match res {
-        Ok(()) => i32::from(vm.end_turn_if_spent()),
-        Err(exc) => {
-            vm.record_throw(exc);
-            1
-        }
-    }
+    i32::from(status != 0 || vm.end_turn_if_spent())
 }
 
 #[inline]
