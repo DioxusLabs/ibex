@@ -3,6 +3,8 @@
 #include "ibex/IbexRuntime.h"
 #include "ibex_jsi.h"
 
+#import <Foundation/Foundation.h>
+
 #include <cstring>
 
 #include <cxxreact/MessageQueueThread.h>
@@ -25,6 +27,18 @@ class IbexJSRuntimeHolder final : public JSIRuntimeHolder {
   }
 };
 
+/// Hermes uses this locale too.
+size_t currentLocale(char* out, size_t capacity) {
+  @autoreleasepool {
+    const char* name = NSLocale.currentLocale.localeIdentifier.UTF8String;
+    const size_t length = name != nullptr ? std::strlen(name) : 0;
+    if (length <= capacity) {
+      std::memcpy(out, name, length);
+    }
+    return length;
+  }
+}
+
 class RCTIbexInstance final : public JSRuntimeFactory {
  public:
   explicit RCTIbexInstance(size_t maxHeapBytes) : maxHeapBytes_(maxHeapBytes) {}
@@ -35,6 +49,7 @@ class RCTIbexInstance final : public JSRuntimeFactory {
       facebook::ibex::IbexRuntimeConfig cfg;
       cfg.maxHeapBytes = maxHeapBytes_;
       cfg.bindToCreatingThread = false;
+      cfg.locale = currentLocale;
       auto runtime = facebook::ibex::makeIbexRuntime(cfg);
       auto errorProto = runtime->global()
                             .getPropertyAsObject(*runtime, "Error")

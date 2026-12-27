@@ -17,6 +17,12 @@ struct IbexRuntimeConfig {
   /// JS on a different thread (call `bindIbexRuntimeToCurrentThread` once on the JS thread) or
   /// when running JS on a serial queue whose underlying OS thread may vary between blocks.
   bool bindToCreatingThread = false;
+
+  /// Writes the locale of the user to `out` and returns its length, or 0 if there is none. `Intl`
+  /// calls it on the JS thread each time a script needs the default locale. It must not throw, and
+  /// must not use the runtime. Without it the default locale is `en-US`.
+  /// The React Native factories for Apple platforms and Android set it.
+  size_t (*locale)(char* out, size_t capacity) = nullptr;
 };
 
 /// Create a new React Native JSI Runtime backed by the Ibex JS/TS VM.

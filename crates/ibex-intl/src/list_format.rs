@@ -2,7 +2,7 @@
 //!
 //! @ref LLP 0005.005#2-deterministic-hostenv-complete-date-unicode-p-and-opt-in-icu4x-intl — phase 4 of the opt-in icu4x Intl
 
-use crate::{IntlError, resolve_locale};
+use crate::{DefaultLocale, IntlError, resolve_locale};
 use icu_list::{
     ListFormatter, ListFormatterPreferences,
     options::{ListFormatterOptions, ListLength},
@@ -80,7 +80,7 @@ pub struct ListJoiner {
 impl ListJoiner {
     pub fn try_new(
         requested_locales: &[String],
-        default_locale: &str,
+        default_locale: &dyn DefaultLocale,
         opts: ListFormatOptions,
     ) -> Result<Self, IntlError> {
         let (locale, locale_str) =
@@ -124,7 +124,7 @@ impl ListJoiner {
         };
         Self::try_new(
             &[locale.to_string()],
-            locale,
+            &locale,
             ListFormatOptions { kind, style },
         )
     }
@@ -227,7 +227,7 @@ mod tests {
             kind: ListType::parse(kind).unwrap(),
             style: ListStyle::parse(style).unwrap(),
         };
-        ListJoiner::try_new(&[locale.into()], "en-US", opts).unwrap()
+        ListJoiner::try_new(&[locale.into()], &"en-US", opts).unwrap()
     }
 
     fn join(list: &ListJoiner, items: &[&str]) -> String {

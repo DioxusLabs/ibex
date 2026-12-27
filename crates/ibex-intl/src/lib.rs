@@ -18,6 +18,7 @@ use icu_decimal::{
 };
 use icu_locale::{Locale, LocaleCanonicalizer};
 use icu_time::{DateTime, Time};
+use std::borrow::Cow;
 use std::fmt;
 use writeable::Writeable;
 
@@ -84,17 +85,29 @@ pub fn get_canonical_locales(tags: &[String]) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// The default locale of a realm. A host can need time to read it, so [`resolve_locale`] reads it
+/// only when it supports none of the requested locales.
+pub trait DefaultLocale {
+    fn tag(&self) -> Cow<'_, str>;
+}
+
+impl DefaultLocale for &str {
+    fn tag(&self) -> Cow<'_, str> {
+        Cow::Borrowed(self)
+    }
+}
+
 /// Resolve the first supported locale, falling back to the realm default and then en-US.
 pub fn resolve_locale(
     requested: &[String],
-    default_locale: &str,
+    default_locale: &dyn DefaultLocale,
 ) -> Result<(Locale, String), String> {
     let supported = |tag: String| parse_supported(&tag).map(|loc| (loc, tag));
     Ok(get_canonical_locales(requested)?
         .into_iter()
         .find_map(supported)
         .or_else(|| {
-            get_canonical_locales(&[default_locale.to_string()])
+            get_canonical_locales(&[default_locale.tag().into_owned()])
                 .ok()?
                 .into_iter()
                 .find_map(supported)
@@ -213,7 +226,7 @@ fn round_to_fraction_digits(mut dec: Decimal, pow10: i16, (min_f, max_f): (u8, u
 impl NumberFormatter {
     pub fn try_new(
         requested_locales: &[String],
-        default_locale: &str,
+        default_locale: &dyn DefaultLocale,
         opts: NumberFormatOptions,
     ) -> Result<Self, IntlError> {
         let (locale, locale_str) =
@@ -315,7 +328,7 @@ impl NumberFormatter {
             .ok_or_else(|| IntlError::Range("invalid NumberFormat max key".into()))?;
         Self::try_new(
             &[locale.to_string()],
-            locale,
+            &locale,
             NumberFormatOptions {
                 style,
                 currency: if cur.is_empty() {
@@ -608,7 +621,7 @@ pub struct DateTimeFormatter {
 impl DateTimeFormatter {
     pub fn try_new(
         requested_locales: &[String],
-        default_locale: &str,
+        default_locale: &dyn DefaultLocale,
         default_tz_offset_minutes: i32,
         opts: DateTimeFormatOptions,
     ) -> Result<Self, IntlError> {
@@ -825,7 +838,7 @@ impl DateTimeFormatter {
         };
         Self::try_new(
             &[parts[0].to_string()],
-            parts[0],
+            &parts[0],
             0,
             DateTimeFormatOptions {
                 date_style,
@@ -1041,12 +1054,12 @@ mod tests {
             get_canonical_locales(&tags).unwrap(),
             ["generic-US", "abcde-Hans-TW", "abcdefgh"]
         );
-        assert_eq!(resolve_locale(&tags, "de-DE").unwrap().1, "de-DE");
+        assert_eq!(resolve_locale(&tags, &"de-DE").unwrap().1, "de-DE");
         let requested = ["generic".into(), "SV".into()];
-        assert_eq!(resolve_locale(&requested, "en-US").unwrap().1, "sv");
+        assert_eq!(resolve_locale(&requested, &"en-US").unwrap().1, "sv");
         for tag in ["abcd", "abcdefghi", "12345", "generic--US", "generic-"] {
             assert!(
-                resolve_locale(&["fr".into(), tag.into()], "de").is_err(),
+                resolve_locale(&["fr".into(), tag.into()], &"de").is_err(),
                 "{tag}"
             );
         }
@@ -1056,20 +1069,20 @@ mod tests {
     fn number_format_pinned_cldr_goldens() {
         // Decimal with grouping
         let nf_us =
-            NumberFormatter::try_new(&["en-US".into()], "en-US", NumberFormatOptions::default())
+            NumberFormatter::try_new(&["en-US".into()], &"en-US", NumberFormatOptions::default())
                 .unwrap();
         assert_eq!(nf_us.format(1_234_567.89), "1,234,567.89");
         assert_eq!(nf_us.format(-0.5), "-0.5");
 
         let nf_de =
-            NumberFormatter::try_new(&["de-DE".into()], "en-US", NumberFormatOptions::default())
+            NumberFormatter::try_new(&["de-DE".into()], &"en-US", NumberFormatOptions::default())
                 .unwrap();
         assert_eq!(nf_de.format(1_234_567.89), "1.234.567,89");
 
         // useGrouping: false + fixed fraction digits
         let nf_plain = NumberFormatter::try_new(
             &["en-US".into()],
-            "en-US",
+            &"en-US",
             NumberFormatOptions {
                 use_grouping: Some(false),
                 minimum_fraction_digits: Some(2),
@@ -1083,7 +1096,7 @@ mod tests {
         // Currency
         let nf_usd = NumberFormatter::try_new(
             &["en-US".into()],
-            "en-US",
+            &"en-US",
             NumberFormatOptions {
                 style: NumberStyle::Currency,
                 currency: Some("usd".into()),
@@ -1096,7 +1109,7 @@ mod tests {
 
         let nf_jpy = NumberFormatter::try_new(
             &["ja-JP".into()],
-            "en-US",
+            &"en-US",
             NumberFormatOptions {
                 style: NumberStyle::Currency,
                 currency: Some("JPY".into()),
@@ -1109,7 +1122,7 @@ mod tests {
         // Percent
         let nf_pct = NumberFormatter::try_new(
             &["en-US".into()],
-            "en-US",
+            &"en-US",
             NumberFormatOptions {
                 style: NumberStyle::Percent,
                 minimum_fraction_digits: Some(1),
@@ -1128,7 +1141,7 @@ mod tests {
 
         let dtf_utc = DateTimeFormatter::try_new(
             &["en-US".into()],
-            "en-US",
+            &"en-US",
             0,
             DateTimeFormatOptions {
                 date_style: Some(StyleLength::Medium),
@@ -1147,7 +1160,7 @@ mod tests {
         // Realm-pinned UTC+09:00 (+540 minutes) shifts 16:09:35Z -> next day 01:09:35!
         let dtf_jst = DateTimeFormatter::try_new(
             &["ja-JP".into()],
-            "en-US",
+            &"en-US",
             540,
             DateTimeFormatOptions {
                 date_style: Some(StyleLength::Short),
@@ -1170,7 +1183,7 @@ mod tests {
         // Explicit timeZone overrides realm default
         let dtf_override = DateTimeFormatter::try_new(
             &["en-US".into()],
-            "en-US",
+            &"en-US",
             540,
             DateTimeFormatOptions {
                 date_style: Some(StyleLength::Short),
@@ -1189,7 +1202,7 @@ mod tests {
         assert!(matches!(
             DateTimeFormatter::try_new(
                 &["en".into()],
-                "en-US",
+                &"en-US",
                 0,
                 DateTimeFormatOptions {
                     time_zone: Some("+1é1".into()),
@@ -1202,7 +1215,7 @@ mod tests {
         // halfExpand rounding (half-away-from-zero)
         let nf0 = NumberFormatter::try_new(
             &["en".into()],
-            "en-US",
+            &"en-US",
             NumberFormatOptions {
                 maximum_fraction_digits: Some(0),
                 ..Default::default()
@@ -1213,7 +1226,7 @@ mod tests {
         assert_eq!(nf0.format(-2.5), "-3");
         let nf2 = NumberFormatter::try_new(
             &["en".into()],
-            "en-US",
+            &"en-US",
             NumberFormatOptions {
                 maximum_fraction_digits: Some(2),
                 ..Default::default()
@@ -1223,7 +1236,7 @@ mod tests {
         assert_eq!(nf2.format(1.225), "1.23");
         let usd = NumberFormatter::try_new(
             &["en-US".into()],
-            "en-US",
+            &"en-US",
             NumberFormatOptions {
                 style: NumberStyle::Currency,
                 currency: Some("USD".into()),
@@ -1236,7 +1249,7 @@ mod tests {
         // Clamping default minimumFractionDigits when explicit maximumFractionDigits < def_min
         let usd0 = NumberFormatter::try_new(
             &["en-US".into()],
-            "en-US",
+            &"en-US",
             NumberFormatOptions {
                 style: NumberStyle::Currency,
                 currency: Some("USD".into()),
@@ -1260,7 +1273,7 @@ mod tests {
         assert_eq!(usd.format(-0.0), "-$0.00");
         let pct_us = NumberFormatter::try_new(
             &["en-US".into()],
-            "en-US",
+            &"en-US",
             NumberFormatOptions {
                 style: NumberStyle::Percent,
                 ..Default::default()
@@ -1273,7 +1286,7 @@ mod tests {
         assert_eq!(pct_us.format(-0.0), "-0%");
         let eur_de = NumberFormatter::try_new(
             &["de-DE".into()],
-            "en-US",
+            &"en-US",
             NumberFormatOptions {
                 style: NumberStyle::Currency,
                 currency: Some("EUR".into()),
@@ -1289,7 +1302,7 @@ mod tests {
         let epoch_ms = 1_736_957_375_000.0; // 2025-01-15T16:09:35Z (Wednesday)
         let dtf_def = DateTimeFormatter::try_new(
             &["en-US".into()],
-            "en-US",
+            &"en-US",
             0,
             DateTimeFormatOptions::default(),
         )
@@ -1298,7 +1311,7 @@ mod tests {
 
         let dtf_2d = DateTimeFormatter::try_new(
             &["en-US".into()],
-            "en-US",
+            &"en-US",
             0,
             DateTimeFormatOptions {
                 year: Some("2-digit".into()),
@@ -1312,7 +1325,7 @@ mod tests {
 
         let dtf_y2 = DateTimeFormatter::try_new(
             &["en-US".into()],
-            "en-US",
+            &"en-US",
             0,
             DateTimeFormatOptions {
                 year: Some("2-digit".into()),
@@ -1324,7 +1337,7 @@ mod tests {
 
         let dtf_y4 = DateTimeFormatter::try_new(
             &["en-US".into()],
-            "en-US",
+            &"en-US",
             0,
             DateTimeFormatOptions {
                 year: Some("numeric".into()),
@@ -1336,7 +1349,7 @@ mod tests {
 
         let dtf_full = DateTimeFormatter::try_new(
             &["en-US".into()],
-            "en-US",
+            &"en-US",
             0,
             DateTimeFormatOptions {
                 date_style: Some(StyleLength::Full),
@@ -1349,7 +1362,7 @@ mod tests {
 
         let dtf_long = DateTimeFormatter::try_new(
             &["en-US".into()],
-            "en-US",
+            &"en-US",
             0,
             DateTimeFormatOptions {
                 date_style: Some(StyleLength::Long),
@@ -1367,7 +1380,7 @@ mod tests {
         assert!(matches!(
             DateTimeFormatter::try_new(
                 &["en-US".into()],
-                "en-US",
+                &"en-US",
                 0,
                 DateTimeFormatOptions {
                     date_style: Some(StyleLength::Short),
@@ -1383,7 +1396,7 @@ mod tests {
     fn percent_decimal_scaling_half_expand_and_large_finite_values() {
         let pct0 = NumberFormatter::try_new(
             &["en-US".into()],
-            "en-US",
+            &"en-US",
             NumberFormatOptions {
                 style: NumberStyle::Percent,
                 maximum_fraction_digits: Some(0),
@@ -1438,7 +1451,7 @@ mod tests {
         // Fractional percent rounding with decimal scaling
         let pct1 = NumberFormatter::try_new(
             &["en-US".into()],
-            "en-US",
+            &"en-US",
             NumberFormatOptions {
                 style: NumberStyle::Percent,
                 minimum_fraction_digits: Some(1),

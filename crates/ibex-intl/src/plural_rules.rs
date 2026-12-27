@@ -3,7 +3,8 @@
 //! @ref LLP 0005.005#2-deterministic-hostenv-complete-date-unicode-p-and-opt-in-icu4x-intl — phase 3 of the opt-in icu4x Intl
 
 use crate::{
-    IntlError, decimal_from_f64, resolve_fraction_digits, resolve_locale, round_to_fraction_digits,
+    DefaultLocale, IntlError, decimal_from_f64, resolve_fraction_digits, resolve_locale,
+    round_to_fraction_digits,
 };
 use icu_locale::Locale;
 use icu_plurals::{PluralCategory, PluralOperands, PluralRules, PluralRulesPreferences};
@@ -42,7 +43,7 @@ fn category_name(category: PluralCategory) -> &'static str {
 impl PluralSelector {
     pub fn try_new(
         requested_locales: &[String],
-        default_locale: &str,
+        default_locale: &dyn DefaultLocale,
         opts: PluralRulesOptions,
     ) -> Result<Self, IntlError> {
         let (locale, locale_str) =
@@ -93,7 +94,7 @@ impl PluralSelector {
         };
         Self::try_new(
             &[locale.to_string()],
-            locale,
+            &locale,
             PluralRulesOptions {
                 ordinal: ordinal == "1",
                 minimum_fraction_digits: min_f.parse().ok(),
@@ -133,7 +134,7 @@ mod tests {
     fn selector(locale: &str, ordinal: bool, digits: (Option<u8>, Option<u8>)) -> PluralSelector {
         PluralSelector::try_new(
             &[locale.to_string()],
-            "en-US",
+            &"en-US",
             PluralRulesOptions {
                 ordinal,
                 minimum_fraction_digits: digits.0,
@@ -222,7 +223,7 @@ mod tests {
             ..Default::default()
         };
         assert!(matches!(
-            PluralSelector::try_new(&[], "en", bad),
+            PluralSelector::try_new(&[], &"en", bad),
             Err(IntlError::Range(_))
         ));
     }

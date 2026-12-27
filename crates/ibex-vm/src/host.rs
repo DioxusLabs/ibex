@@ -12,6 +12,7 @@ use crate::promise::{PROMISE_REJECTED, alloc_promise, resolve_promise, settle_pr
 use crate::vm::{RunOutcome, Vm, VmError};
 use ibex_heap::{ArrayBufferCell, CellHeader, CellKind, FLAG_EXTERNAL, FLAG_HOST_ARENA};
 use ibex_value::Value;
+use std::borrow::Cow;
 use std::sync::Arc;
 
 #[cfg(feature = "host-time-zone")]
@@ -213,6 +214,23 @@ impl HostConsole {
     }
 }
 
+/// Reads the locale of the user as a BCP 47 tag. `Intl` calls it each time a script needs the
+/// default locale, so the result can change while the realm runs.
+#[derive(Clone)]
+pub struct HostLocale(Arc<dyn Fn() -> Option<String> + Send + Sync>);
+
+impl core::fmt::Debug for HostLocale {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("HostLocale(..)")
+    }
+}
+
+impl HostLocale {
+    pub fn new<F: Fn() -> Option<String> + Send + Sync + 'static>(f: F) -> Self {
+        Self(Arc::new(f))
+    }
+}
+
 /// Cryptographic RNG source backing Web Crypto (`crypto.getRandomValues`, `crypto.randomUUID`,
 /// `subtle.generateKey`, and multipart boundaries). Strictly isolated from `Math.random()` /
 /// `Vm::rng_state` so non-crypto PRNGs and `RealmTemplate` resets can NEVER replay or correlate
@@ -291,6 +309,8 @@ pub struct HostEnv {
     /// When `Some`, `performance.timeOrigin` returns this value and advancing `clock` does not reset it.
     pub time_origin_ms: Option<f64>,
     pub default_locale: String,
+    /// When supplied by the host, takes precedence over `default_locale`.
+    pub locale: Option<HostLocale>,
     /// Local time zone offset in minutes east of UTC (e.g. `0` for UTC, `-480` for UTC-8,
     /// `+540` for UTC+9). JS `Date.prototype.getTimezoneOffset()` returns `-tz_offset_minutes`.
     pub tz_offset_minutes: i32,
@@ -320,6 +340,7 @@ impl HostEnv {
             clock: HostClock::Fixed(fixed_epoch_ms),
             time_origin_ms: Some(fixed_epoch_ms as f64),
             default_locale: "en-US".to_string(),
+            locale: None,
             tz_offset_minutes: 0,
             #[cfg(feature = "host-time-zone")]
             time_zone: None,
@@ -335,6 +356,14 @@ impl HostEnv {
     pub fn now_epoch_ms(&self) -> i64 {
         self.clock.now_ms()
     }
+
+    /// The locale that `Intl` uses when a script names none that it supports.
+    pub fn current_locale(&self) -> Cow<'_, str> {
+        match self.locale.as_ref().and_then(|locale| (locale.0)()) {
+            Some(tag) => Cow::Owned(tag),
+            None => Cow::Borrowed(&self.default_locale),
+        }
+    }
 }
 
 impl Default for HostEnv {
@@ -343,6 +372,7 @@ impl Default for HostEnv {
             clock: HostClock::System,
             time_origin_ms: None,
             default_locale: "en-US".to_string(),
+            locale: None,
             tz_offset_minutes: 0,
             #[cfg(feature = "host-time-zone")]
             time_zone: None,

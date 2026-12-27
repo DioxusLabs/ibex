@@ -10,6 +10,7 @@ use crate::coerce::{NumericVal, to_number, to_numeric, to_string_val};
 use crate::collections::collections_builtins::for_each_iterated;
 use crate::collections::{SYM_TO_STRING_TAG, symbol_to_prop_key};
 use crate::es2024_ops::to_object;
+use crate::host::HostEnv;
 use crate::intrinsics::def_prop_attrs;
 use crate::object::{
     alloc_native_fn, alloc_object_with_proto, get_prop_by_atom, get_prop_result,
@@ -20,12 +21,19 @@ use crate::string_es2024::{alloc_utf16_units, append_utf16_units};
 use crate::vm::{BoundCallback, Vm};
 use ibex_heap::{CellHeader, CellKind, OutOfMemory};
 use ibex_intl::{
-    DateTimeFormatOptions, DateTimeFormatter, IntlError, ListFormatOptions, ListJoiner,
-    ListLiterals, ListStyle, ListType, NumberFormatOptions, NumberFormatter, NumberStyle,
-    PluralRulesOptions, PluralSelector, ResolvedPluralRulesOptions, StyleLength,
+    DateTimeFormatOptions, DateTimeFormatter, DefaultLocale, IntlError, ListFormatOptions,
+    ListJoiner, ListLiterals, ListStyle, ListType, NumberFormatOptions, NumberFormatter,
+    NumberStyle, PluralRulesOptions, PluralSelector, ResolvedPluralRulesOptions, StyleLength,
     get_canonical_locales, supported_locales,
 };
 use ibex_value::{HeapPtr32, Value};
+use std::borrow::Cow;
+
+impl DefaultLocale for HostEnv {
+    fn tag(&self) -> Cow<'_, str> {
+        self.current_locale()
+    }
+}
 
 /// Maximum number of cached `icu4x` formatters per kind on a `Vm`. Keeps host memory
 /// strictly bounded even if guest code creates thousands of distinct formatters.
@@ -619,7 +627,7 @@ fn lookup_intl_proto(vm: &mut Vm, ctor_name: &str) -> HeapPtr32 {
 
 pub(crate) fn format_number_locale(vm: &mut Vm, num: f64, args: &[Value]) -> Result<Value, Value> {
     let (locales, opts) = read_args(vm, args, "NumberFormat", parse_nf_options)?;
-    let nf = NumberFormatter::try_new(&locales, &vm.host_env.default_locale, opts)
+    let nf = NumberFormatter::try_new(&locales, &vm.host_env, opts)
         .map_err(|e| intl_err_to_vm(vm, e))?;
     let key = vm.intl_state.insert_nf(nf);
     let out = match vm.intl_state.get_or_rebuild_nf(&key) {
@@ -704,7 +712,7 @@ pub(crate) fn format_date_locale(
     }
     let dtf = DateTimeFormatter::try_new(
         &locales,
-        &vm.host_env.default_locale,
+        &vm.host_env,
         vm.host_env.tz_offset_minutes,
         opts,
     )
@@ -899,7 +907,7 @@ pub(crate) fn dispatch_intl(
         }
         BuiltinId::IntlNumberFormatCtor => {
             let (locales, opts) = read_args(vm, args, "NumberFormat", parse_nf_options)?;
-            let nf = NumberFormatter::try_new(&locales, &vm.host_env.default_locale, opts)
+            let nf = NumberFormatter::try_new(&locales, &vm.host_env, opts)
                 .map_err(|e| intl_err_to_vm(vm, e))?;
             let key = vm.intl_state.insert_nf(nf);
             let proto = lookup_intl_proto(vm, "NumberFormat");
@@ -1002,7 +1010,7 @@ pub(crate) fn dispatch_intl(
             };
             let dtf = DateTimeFormatter::try_new(
                 &locales,
-                &vm.host_env.default_locale,
+                &vm.host_env,
                 vm.host_env.tz_offset_minutes,
                 opts,
             )
@@ -1126,7 +1134,7 @@ pub(crate) fn dispatch_intl(
         }
         BuiltinId::IntlPluralRulesCtor => {
             let (locales, opts) = read_args(vm, args, "PluralRules", parse_pr_options)?;
-            let rules = PluralSelector::try_new(&locales, &vm.host_env.default_locale, opts)
+            let rules = PluralSelector::try_new(&locales, &vm.host_env, opts)
                 .map_err(|e| intl_err_to_vm(vm, e))?;
             let key = vm.intl_state.insert_pr(rules);
             alloc_instance(vm, "PluralRules", PR_SPEC, &key)
@@ -1167,7 +1175,7 @@ pub(crate) fn dispatch_intl(
                 return Err(vm.make_type_error("Intl.ListFormat options must be an object"));
             }
             let (locales, opts) = read_args(vm, args, "ListFormat", parse_lf_options)?;
-            let list = ListJoiner::try_new(&locales, &vm.host_env.default_locale, opts)
+            let list = ListJoiner::try_new(&locales, &vm.host_env, opts)
                 .map_err(|e| intl_err_to_vm(vm, e))?;
             let key = vm.intl_state.insert_lf(list);
             alloc_instance(vm, "ListFormat", LF_SPEC, &key)

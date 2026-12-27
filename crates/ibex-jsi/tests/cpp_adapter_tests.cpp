@@ -18,6 +18,7 @@
 #include <mutex>
 #include <pthread.h>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -1302,6 +1303,19 @@ void testHostObjectEnumerationAndExternalMemoryPressure() {
   std::printf("[pass] testHostObjectEnumerationAndExternalMemoryPressure\n");
 }
 
+void testHostLocale() {
+  ibex::IbexRuntimeConfig cfg;
+  cfg.locale = [](char* out, size_t capacity) -> size_t {
+    constexpr std::string_view kLocale = "pl_PL";
+    assert(capacity >= kLocale.size());
+    return kLocale.copy(out, capacity);
+  };
+  auto rt = ibex::makeIbexRuntime(cfg);
+  auto locale = evalJs(*rt, "new Intl.NumberFormat().resolvedOptions().locale");
+  assert(locale.asString(*rt).utf8(*rt) == "pl-PL");
+  std::printf("[pass] testHostLocale\n");
+}
+
 } // namespace
 
 int main() {
@@ -1315,6 +1329,7 @@ int main() {
   testNativeStackOverflowThrowsRangeError();
   testInlineFastPaths();
   testHostObjectEnumerationAndExternalMemoryPressure();
+  testHostLocale();
   std::printf("ALL C++ ADAPTER TESTS PASSED\n");
   return 0;
 }

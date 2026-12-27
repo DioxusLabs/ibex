@@ -514,7 +514,8 @@ pub use diagnostics::{
 };
 pub use host::{
     AbortHookCallback, AbortHookTable, ConsoleLevel, HostClock, HostConsole, HostCryptoRng,
-    HostEnv, HostPromise, HostRng, HostRngSource, HostRoot, HostRootSlot, PromiseStatus,
+    HostEnv, HostLocale, HostPromise, HostRng, HostRngSource, HostRoot, HostRootSlot,
+    PromiseStatus,
 };
 pub use ibex_heap::HeapStats;
 pub use inspect_fmt::{InspectFormatOptions, format_console_args, format_inspect, summarize_value_shape};
