@@ -397,7 +397,10 @@ export function slotAlloc(
     };
 }
 
-/** O(1) generational slot free: invalidates stale handles and pushes `index` onto `freeStack`. */
+/**
+ * O(1) generational slot free: invalidates stale handles and pushes `index` onto `freeStack`.
+ * A slot that has used its last generation is retired instead, so the pool loses that slot.
+ */
 export function slotFree(
     gens: InOut<Int32Array>,
     freeStack: InOut<Int32Array>,
@@ -425,6 +428,10 @@ export function slotFree(
         return { ok: false, nextFresh: nextFresh, freeTop: freeTop, liveCount: liveCount };
     }
     gens[index] = curGen + 1;
+    if (curGen >= 2147483645) {
+        // No generations left. Retire the slot: on the free stack it would block `slotAlloc`.
+        return { ok: true, nextFresh: nextFresh, freeTop: freeTop, liveCount: liveCount - 1 };
+    }
     freeStack[freeTop] = index;
     return {
         ok: true,
