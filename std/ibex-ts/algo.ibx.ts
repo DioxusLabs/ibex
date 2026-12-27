@@ -13,6 +13,7 @@ import {
     type u32,
 } from "@ibex/prelude";
 
+/** An index of `target` in sorted `xs`, or `-1`. */
 export function binarySearchI32(xs: In<Int32Array>, target: i32): i32 {
     certify("no-alloc", "bounds-eliminated", "no-trap", "terminates", "bit-exact");
     let lo: i32 = 0;
@@ -34,6 +35,7 @@ export function binarySearchI32(xs: In<Int32Array>, target: i32): i32 {
     return -1;
 }
 
+/** How many elements of sorted `xs` are below `target`. */
 export function lowerBoundI32(xs: In<Int32Array>, target: i32): i32 {
     certify("no-alloc", "bounds-eliminated", "no-trap", "terminates", "bit-exact");
     let lo: i32 = 0;
@@ -51,6 +53,7 @@ export function lowerBoundI32(xs: In<Int32Array>, target: i32): i32 {
     return lo;
 }
 
+/** How many elements of sorted `xs` are at or below `target`. */
 export function upperBoundI32(xs: In<Int32Array>, target: i32): i32 {
     certify("no-alloc", "bounds-eliminated", "no-trap", "terminates", "bit-exact");
     let lo: i32 = 0;

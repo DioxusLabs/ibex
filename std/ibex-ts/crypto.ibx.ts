@@ -237,6 +237,8 @@ const HEX_DEC = i32Table([
     -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
 ]);
 
+// The hex and Base64 functions below can leave `out` partly written when they return `-1`.
+
 /** Encode `src[start..end]` as lowercase ASCII hex into `out[outOff..]`. Returns end offset or `-1`. */
 export function hexEncode(
     src: In<Uint8Array>,
@@ -362,7 +364,7 @@ function b64EncodeImpl(
     urlSafe: boolean,
 ): i32 {
     certify("no-alloc", "bounds-eliminated", "no-trap", "terminates", "bit-exact");
-    if (start < 0 || start > end || end > src.length || outOff < 0) {
+    if (start < 0 || start > end || end > src.length || outOff < 0 || outOff > out.length) {
         return -1;
     }
     const n: i32 = (end - start) | 0;
@@ -473,7 +475,7 @@ function b64DecodeImpl(
     urlSafe: boolean,
 ): i32 {
     certify("no-alloc", "bounds-eliminated", "no-trap", "terminates", "bit-exact");
-    if (start < 0 || start > end || end > src.length || outOff < 0) {
+    if (start < 0 || start > end || end > src.length || outOff < 0 || outOff > out.length) {
         return -1;
     }
     let effEnd: i32 = end;

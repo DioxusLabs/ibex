@@ -372,6 +372,11 @@ export function runCryptoVectors(
     if (uDecLen !== 32) ok = 0;
     if (!ctBytesEqRange(decBuf, 0, digest, 0, 32)) ok = 0;
 
+    // An offset past the end is an error even when there is nothing to write.
+    if (base64Encode(scratchA, 0, 0, b64Out, b64Out.length + 1) !== -1) ok = 0;
+    if (base64Decode(scratchA, 0, 0, decBuf, decBuf.length + 1) !== -1) ok = 0;
+    if (base64UrlEncode(scratchA, 0, 0, b64Out, b64Out.length) !== b64Out.length) ok = 0;
+
     return ok;
 }
 

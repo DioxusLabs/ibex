@@ -36,6 +36,9 @@ export function murmur3Mix32(k: u32): u32 {
     return h;
 }
 
+// A slot's state is 0 for never used, 1 for in use and 2 for removed. To remove a key, set the state of
+// the slot that `flatMapI32Find` returns to 2.
+/** The slot that holds `key`, or `-1`. */
 export function flatMapI32Find(
     keys: In<Int32Array>,
     states: In<Uint8Array>,
@@ -44,7 +47,8 @@ export function flatMapI32Find(
     certify("no-alloc", "bounds-eliminated", "no-trap", "terminates", "bit-exact");
     requires(keys.length === states.length && keys.length > 0);
     const cap: i32 = keys.length;
-    const h: u32 = murmur3Mix32(key >>> 0);
+    // Reduced first, so that adding `probe` cannot pass 2^32 and repeat slots.
+    const h: u32 = umod(murmur3Mix32(key >>> 0), u32(cap));
     for (let probe: i32 = 0; probe < cap; probe++) {
         const uSlot: u32 = umod((h + u32(probe)) >>> 0, u32(cap));
         const slot: i32 = i32(uSlot);
@@ -59,6 +63,7 @@ export function flatMapI32Find(
     return -1;
 }
 
+/** Set `key` to `val`. Returns its slot, or `-1` if the map is full and `key` is not in it. */
 export function flatMapI32Insert(
     keys: InOut<Int32Array>,
     vals: InOut<Int32Array>,
@@ -69,7 +74,8 @@ export function flatMapI32Insert(
     certify("no-alloc", "bounds-eliminated", "no-trap", "terminates", "bit-exact");
     requires(keys.length === vals.length && keys.length === states.length && keys.length > 0);
     const cap: i32 = keys.length;
-    const h: u32 = murmur3Mix32(key >>> 0);
+    // Reduced first, so that adding `probe` cannot pass 2^32 and repeat slots.
+    const h: u32 = umod(murmur3Mix32(key >>> 0), u32(cap));
     let tomb: i32 = -1;
     for (let probe: i32 = 0; probe < cap; probe++) {
         const uSlot: u32 = umod((h + u32(probe)) >>> 0, u32(cap));

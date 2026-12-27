@@ -39,6 +39,7 @@ function isAsciiWs(c: i32): boolean {
     return c === 32 || c === 9 || c === 10 || c === 13;
 }
 
+/** Decode the UTF-8 sequence at `pos`. `ok` is false at `end` and for any ill-formed sequence. */
 export function utf8NextCodePoint(buf: In<Uint8Array>, pos: i32, end: i32): Utf8DecodeResult {
     certify("no-alloc", "bounds-eliminated", "no-trap", "terminates", "bit-exact");
     requires(0 <= pos && pos <= end && end <= buf.length);
@@ -122,6 +123,7 @@ export function isValidUtf8(buf: In<Uint8Array>): boolean {
     return true;
 }
 
+/** Read as many decimal digits as follow `start`. `ok` is false without a digit, or above 4294967295. */
 export function parseU32Dec(buf: In<Uint8Array>, start: i32, end: i32): ParseU32Result {
     certify("no-alloc", "bounds-eliminated", "no-trap", "terminates", "bit-exact");
     requires(0 <= start && start <= end && end <= buf.length);
@@ -152,6 +154,7 @@ export function parseU32Dec(buf: In<Uint8Array>, start: i32, end: i32): ParseU32
     return { ok: true, value: acc, next: p };
 }
 
+/** As `parseU32Dec`, for an `i32` with an optional `+` or `-`. */
 export function parseI32Dec(buf: In<Uint8Array>, start: i32, end: i32): ParseI32Result {
     certify("no-alloc", "bounds-eliminated", "no-trap", "terminates", "bit-exact");
     requires(0 <= start && start <= end && end <= buf.length);
@@ -187,6 +190,7 @@ export function parseI32Dec(buf: In<Uint8Array>, start: i32, end: i32): ParseI32
     return { ok: true, value: r.value | 0, next: r.next };
 }
 
+/** The range without spaces, tabs, line feeds and carriage returns at either end. */
 export function trimAsciiRange(buf: In<Uint8Array>, start: i32, end: i32): ByteRange {
     certify("no-alloc", "bounds-eliminated", "no-trap", "terminates", "bit-exact");
     requires(0 <= start && start <= end && end <= buf.length);
