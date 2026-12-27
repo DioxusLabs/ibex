@@ -14,7 +14,7 @@ Read [rules/RULES.md](./rules/RULES.md) and [rules/NOT-DOING.md](./rules/NOT-DOI
   - `node scripts/issue.mjs check --fix`
 - Project workflow skills under `skills/` (capped at 1,100 words each by `caps.mjs`):
   - `ibex-ts-lifter` — writing & lifting hot TypeScript kernels into certified `.ibx.ts` modules (pairs with `ibex3c --ibx --guide`)
-  - [`panel`](./skills/panel/SKILL.md) — blind directional and RFC review by the latest Astra in Codex, Fable via Claude Code and Neon via OpenRouter
+  - [`panel`](./skills/panel/SKILL.md) — blind directional and RFC review by Astra 6.3 in Codex, Opus 5.6 via Claude Code and Neon via OpenRouter
   - `style` — structural judgment, load before large-scale work
 
 ## Linked Literate Programming (`llp/`)

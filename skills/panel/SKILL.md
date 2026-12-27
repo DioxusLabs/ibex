@@ -1,6 +1,6 @@
 ---
 name: panel
-description: Review an important decision or an RFC with three independent perspectives. Use the latest Astra in Codex, Fable via Claude Code and Neon via OpenRouter. Run one blind pass, with a second only if the direction changes.
+description: Review an important decision or an RFC with three independent perspectives. Use Astra 6.3 in Codex, Opus 5.6 via Claude Code and Neon via OpenRouter. Run one blind pass, with a second only if the direction changes.
 ---
 
 # Panel
@@ -16,8 +16,8 @@ Use exactly these seats, in descending order of weight and reporting order.
 
 | Seat | Reviewer | Route |
 | --- | --- | --- |
-| 1 | Astra, latest, max | You, in Codex |
-| 2 | Fable, latest, xhigh | Claude Code with `--model fable` |
+| 1 | Astra 6.3, max | Codex with `gpt-6.3-astra` |
+| 2 | Opus 5.6, xhigh | Claude Code with `--model claude-opus-5-6` |
 | 3 | Neon, latest, xhigh | OpenRouter with [`~google/gemini-neon-latest`](https://openrouter.ai/~google/gemini-neon-latest) |
 
 All three sit by default. If a seat is unavailable, including for lack of
@@ -32,17 +32,19 @@ identities and confidential material the providers should not receive. Start
 the two external requests concurrently in tracked background tasks. Keep the
 responses separate and unread until you have recorded Astra's assessment.
 
-**Astra.** Check `codex debug models` for the latest Astra. Review the packet
-yourself when running that model. If you authored the draft, have seen another
-answer, or are running a different model, use one fresh read-only Codex context
-on the latest Astra for your seat. Give it only the packet. Count one Astra
-response. Label self-review honestly and never claim independent authorship.
+**Astra.** If you are Astra 6.3, did not author the draft and have seen no other
+answer, review the packet yourself. Otherwise use one fresh read-only Codex
+context on `gpt-6.3-astra`. Give it only the packet and count one response.
 
-**Fable.** Run Claude Code in a clean directory containing the packet.
+**Opus.** Always run a fresh Claude Code context in a clean directory containing
+the packet, even if you are Opus 5.6.
 
 ```sh
-claude -p --model fable --effort xhigh --tools '' --no-session-persistence < packet.txt > fable.md
+claude -p --model claude-opus-5-6 --effort xhigh --tools '' --no-session-persistence < packet.txt > opus.md
 ```
+
+If a seat's model wrote the draft, say so in the report. A fresh context is not
+independent authorship.
 
 **Neon.** Use the [OpenRouter chat API](https://openrouter.ai/docs/api/api-reference/chat/send-chat-completion-request)
 with the latest alias, including its leading tilde. Keep the key in the
@@ -110,7 +112,7 @@ actually received. Never overwrite historical reviews or fabricate a missing one
 Report the following in order.
 
 ```text
-PANEL         Question, seats that sat in Astra, Fable, Neon order, pass number
+PANEL         Question, seats that sat in Astra, Opus, Neon order, pass number
 DIRECTION     Convergence or split
 AGREED        Fundamental concerns raised by multiple seats
 SINGLE-SEAT   Individual flags and what verification showed
