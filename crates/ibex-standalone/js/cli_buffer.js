@@ -730,7 +730,9 @@ export function init(standalone = false, heapLimit = 0x7fffffff) {
       encoding = offset;
       offset = undefined;
     }
-    const length = buf.length;
+    // Node drops the odd last byte when it searches for UTF-16 text.
+    const odd = buf.length & 1 && typeof value === "string" && typeof encoding === "string" && normEnc(encoding) === "utf16le";
+    const length = odd ? buf.length - 1 : buf.length;
     const end = typeof encoding === "number"
       ? Math.max(0,Math.min(length,Math.trunc(encoding) || 0)) : length;
     let pos = Math.trunc(+offset);

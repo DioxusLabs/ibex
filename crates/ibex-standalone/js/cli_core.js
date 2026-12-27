@@ -1039,7 +1039,7 @@ export function init(host, standalone, buffers, createEvents, createEnvNames) {
     const bytes = typeof chunk === "string" ? toUtf8Bytes(chunk) : Buffer.from(chunk);
     host.stdoutWrite(bytes);
     const fn = typeof enc === "function" ? enc : cb;
-    if (typeof fn === "function") fn();
+    if (typeof fn === "function") proc.nextTick(fn, null);
     return true;
   };
 
@@ -1056,7 +1056,7 @@ export function init(host, standalone, buffers, createEvents, createEnvNames) {
     const bytes = typeof chunk === "string" ? toUtf8Bytes(chunk) : Buffer.from(chunk);
     host.stderrWrite(bytes);
     const fn = typeof enc === "function" ? enc : cb;
-    if (typeof fn === "function") fn();
+    if (typeof fn === "function") proc.nextTick(fn, null);
     return true;
   };
 
