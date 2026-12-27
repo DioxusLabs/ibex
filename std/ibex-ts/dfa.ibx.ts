@@ -96,7 +96,7 @@ export function dfaSetByte(
     }
 }
 
-/** Set transitions `(state, b) -> nextState` for every byte `loByte <= b <= hiByte` (`0..=255`). */
+/** Set transitions `(state, b) -> nextState` for every byte `loByte <= b <= hiByte`. Does nothing unless both are in `0..=255`. */
 export function dfaSetRange(
     out: Out<Int32Array>,
     state: i32,

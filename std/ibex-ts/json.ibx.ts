@@ -139,6 +139,7 @@ function scanDigits(buf: In<Uint8Array>, pos: i32, end: i32): i32 {
     return p;
 }
 
+/** Scan an RFC 8259 number. An unfinished fraction or exponent, as in `1.` or `1e+`, is an error. */
 export function jsonScanNumber(buf: In<Uint8Array>, pos: i32, end: i32): JsonToken {
     certify("no-alloc", "bounds-eliminated", "no-trap", "terminates", "bit-exact");
     requires(0 <= pos && pos <= end && end <= buf.length);
@@ -265,7 +266,8 @@ export type JsonWriteResult = Value<{
 
 /**
  * Exact RFC 8259 + WHATWG UTF-8 U+FFFD replacement quoted JSON string byte length
- * for `src[start..end)`. Returns `-1` if range is invalid or would overflow `i32`.
+ * for `src[start..end)`. Returns `-1` if the range is invalid or longer than 357913940 bytes, above
+ * which the length could overflow `i32`.
  * Matches `writeJsonStr` / `jsonFmt` byte-for-byte across all 7 arms.
  */
 export function jsonEscapedByteLen(src: In<Uint8Array>, start: i32, end: i32): i32 {
