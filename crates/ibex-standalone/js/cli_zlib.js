@@ -309,7 +309,7 @@ function setup(host,handle,states,asBuffer) {
     proc.nextTick(next);
   }
 
-  class Zlib extends Transform {
+  class ZlibBase extends Transform {
     get _closed() { return this._handle === null; }
     get bytesRead() { return this.bytesWritten; }
     _transform(chunk,enc,done) {
@@ -348,6 +348,21 @@ function setup(host,handle,states,asBuffer) {
       markers.set(marker,number("kind",kind,0,state.last,state.mode >= 8 ? 1 : 3));
       this.write(marker,cb);
     }
+    reset() {
+      const state = states.get(this);
+      if (state.busy) throw new Error("Cannot reset zlib stream while a write is in progress");
+      if (this._closed) throw new Error("zlib binding closed");
+      release(this);
+    }
+    close(cb) {
+      if (cb) {
+        if (this.closed) proc.nextTick(cb);
+        else this.once("close",cb);
+      }
+      this.destroy();
+    }
+  }
+  class Zlib extends ZlibBase {
     params(level,strategy,cb) {
       level = number("level",level,-1,9);
       strategy = number("strategy",strategy,0,4);
@@ -369,20 +384,9 @@ function setup(host,handle,states,asBuffer) {
         if (cb) cb(err);
       });
     }
-    reset() {
-      const state = states.get(this);
-      if (state.busy) throw new Error("Cannot reset zlib stream while a write is in progress");
-      if (this._closed) throw new Error("zlib binding closed");
-      release(this);
-    }
-    close(cb) {
-      if (cb) {
-        if (this.closed) proc.nextTick(cb);
-        else this.once("close",cb);
-      }
-      this.destroy();
-    }
   }
+  class Brotli extends Zlib {}
+  class Zstd extends ZlibBase {}
 
   function create(engine,mode,options) {
     const opts = options ?? {};
@@ -441,9 +445,9 @@ function setup(host,handle,states,asBuffer) {
       return create(this,mode,options);
     }
     Object.defineProperty(Codec,"name",{value:name});
-    Object.setPrototypeOf(Codec,Zlib);
-    Object.setPrototypeOf(Codec.prototype,Zlib.prototype);
-    if (mode >= 10) Object.defineProperty(Codec.prototype,"params",{value:undefined});
+    const Parent = mode >= 10 ? Zstd : mode >= 8 ? Brotli : Zlib;
+    Object.setPrototypeOf(Codec,Parent);
+    Object.setPrototypeOf(Codec.prototype,Parent.prototype);
     zlib[name] = Codec;
     zlib["create" + name] = options => new Codec(options);
     const method = name[0].toLowerCase() + name.slice(1);

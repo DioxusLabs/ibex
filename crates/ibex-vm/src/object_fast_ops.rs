@@ -324,6 +324,10 @@ pub(crate) fn fast_object_assign_object(
     if total_keys > 32 && vm.charge_runtime_fuel((total_keys / 32) as u64).is_err() {
         return Err(Value::UNDEFINED);
     }
+    // A getter can make a hidden key enumerable, which the cached keys leave out.
+    if vm.shapes.has_accessor(src_sh) && total_keys != vm.shapes.get(src_sh).prop_count as usize {
+        return Ok(false);
+    }
     if try_clone_empty_target_for_copy(vm, tgt_root, src_root, src_sh, all_default, true)? {
         return Ok(true);
     }
@@ -656,6 +660,33 @@ fn push_kv_item(
         .map_err(|_| scope.vm().make_range_error("oom"))
 }
 
+/// `Object.values` and `Object.entries` of an array with accessors. Each getter can change
+/// the keys after it, so every key is looked up when its turn comes.
+fn push_live_array_items(vm: &mut Vm, target_root: usize, arr_root: usize, mode: u8) -> Result<(), Value> {
+    let mut scope = vm.root_scope();
+    let target = scope.vm_ref().root_at(target_root);
+    let keys = crate::proxy::builtin_reflect(scope.vm(), 6, &[target])?;
+    let h_keys = scope.root(keys);
+    let len = crate::array::array_len(scope.vm_ref(), scope.get_ptr(h_keys));
+    scope.vm().charge_runtime_fuel((len / 32) as u64).map_err(|_| Value::UNDEFINED)?;
+    let a_enum = scope.vm().roots.atoms.intern("enumerable");
+    for i in 0..len {
+        let key = array_get(scope.vm_ref(), scope.get_ptr(h_keys), i);
+        if !key.is_string() { continue; }
+        let atom = crate::es2024_wave2::to_property_key_atom(scope.vm(), key)?;
+        let key = array_get(scope.vm_ref(), scope.get_ptr(h_keys), i);
+        let target = scope.vm_ref().root_at(target_root);
+        let desc = crate::descriptor::builtin_get_own_property_descriptor(scope.vm(), target, key)?;
+        if !desc.is_object() { continue; }
+        let enumerable = crate::object::get_prop_result(scope.vm(), desc, a_enum, None)?;
+        if enumerable != Value::TRUE { continue; }
+        let target = scope.vm_ref().root_at(target_root);
+        let val = crate::object::get_prop_result(scope.vm(), target, atom, None)?;
+        push_kv_item(scope.vm(), arr_root, mode, Some(atom), "", val)?;
+    }
+    Ok(())
+}
+
 /// GC-stress-safe shared implementation for `Object.keys` (`mode = 0`), `Object.values` (`1`),
 /// and `Object.entries` (`2`) using ECMAScript `OrdinaryOwnPropertyKeys` ordering.
 pub fn builtin_object_keys_values_entries(
@@ -732,7 +763,8 @@ pub fn builtin_object_keys_values_entries(
             let cur_sh = unsafe { (*(scope.vm_ref().heap.ptr_to_raw(obj_live) as *const ObjectCell)).header.extra };
             let keys = order_own_prop_keys(&scope.vm_ref().roots.atoms, scope.vm_ref().shapes.own_keys_in_order(cur_sh));
             for (atom, desc) in keys {
-                if (desc.attrs & PROP_ENUMERABLE) == 0 || scope.vm_ref().roots.atoms.is_hidden_atom(atom) {
+                // With values, the live check below decides: a getter can show or hide later keys.
+                if (mode == 0 && (desc.attrs & PROP_ENUMERABLE) == 0) || scope.vm_ref().roots.atoms.is_hidden_atom(atom) {
                     continue;
                 }
                 let val = if mode != 0 {
@@ -755,6 +787,10 @@ pub fn builtin_object_keys_values_entries(
             let mut other_props: Vec<(u32, crate::shape::PropDesc)> = Vec::new();
             if !props.is_null() {
                 let ps = unsafe { (*(scope.vm_ref().heap.ptr_to_raw(props) as *const ObjectCell)).header.extra };
+                if mode != 0 && scope.vm_ref().shapes.has_accessor(ps) {
+                    push_live_array_items(scope.vm(), saved, arr_r, mode)?;
+                    return Ok(scope.get(h_arr));
+                }
                 for (atom, desc) in scope.vm_ref().shapes.own_keys_in_order(ps) {
                     if (desc.attrs & PROP_ENUMERABLE) == 0 || scope.vm_ref().roots.atoms.is_hidden_atom(atom) { continue; }
                     if let Some(idx) = parse_array_index_str(scope.vm_ref().roots.atoms.get_str(atom)) {

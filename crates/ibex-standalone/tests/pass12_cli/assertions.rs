@@ -202,7 +202,7 @@ fn native_value_paths_match_node_and_survive_every_collection() {
     let mut failures = Vec::new();
     for name in [
         "native-values.mjs", "host-leaves.mjs", "node-globals.mjs", "module-calls.mjs", "module-constructs.mjs",
-        "inspect-plain.mjs", "stream-delivery.mjs", "error-stacks.mjs", "env-proxy.mjs", "microtask-context.mjs", "microtask-queue.mjs", "remembered-values.mjs", "abort-signals.mjs", "url-parse.mjs", "checkpoint-order.mjs", "byte-leaves.mjs",
+        "inspect-plain.mjs", "stream-delivery.mjs", "error-stacks.mjs", "env-proxy.mjs", "microtask-context.mjs", "microtask-queue.mjs", "remembered-values.mjs", "abort-signals.mjs", "url-parse.mjs", "checkpoint-order.mjs", "byte-leaves.mjs", "live-keys.mjs", "node-details.mjs",
         #[cfg(feature = "net")]
         "dict-methods.mjs",
         #[cfg(feature = "net")]

@@ -846,7 +846,7 @@ export function init(host, handle) {
     fsMod[name+"Sync"] = (...args) => impl(null, ...args);
     const fn = fsMod[name] = (...args) => {
       if (transfers.has(name)) fdValue(args[0]);
-      const cb = name === "close" && args.length === 1 ? () => {} : checkCallback(args.pop());
+      const cb = name === "close" && args.length === 1 ? () => {} : checkCallback(args.length > 1 ? args.pop() : undefined);
       impl(cb, ...args);
     };
     if (promise) fsPromises[name] = (...args) => request(fn, args);
