@@ -628,6 +628,25 @@ fn numeric_operand_coercion_still_observes_objects_symbols_and_bigints() {
 }
 
 #[test]
+fn float64_array_canonicalizes_nan_from_packed_doubles() {
+    use ibex_heap::ElementsKind;
+    use ibex_value::Value;
+    use ibex_vm::array::{alloc_array, array_push};
+
+    let mut vm = Vm::new(VmConfig::default()).unwrap();
+    let array = alloc_array(&mut vm, 1, ElementsKind::PackedDouble).unwrap();
+    // Seed the sign explicitly because the sign of 0 / 0 depends on the CPU.
+    let negative_nan = Value(Value::NAN.raw() | (1 << 63));
+    array_push(&mut vm, array, negative_nan).unwrap();
+    vm.set_global("numbers", Value::from_object(array)).unwrap();
+    let source = "globalThis.bits = new BigUint64Array(new Float64Array(numbers).buffer)[0];";
+    let bytes = compile_source(source, &CompileOptions::default()).unwrap();
+    vm.run_module(bytes).unwrap();
+    let bits = vm.get_global("bits");
+    assert_eq!(vm.format_value(bits), Value::NAN.raw().to_string());
+}
+
+#[test]
 fn nan_payloads_stay_numbers_in_arithmetic_and_comparisons() {
     let result = eval_str(r#"
         const bytes = new ArrayBuffer(8);

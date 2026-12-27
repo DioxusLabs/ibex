@@ -115,7 +115,8 @@ pub(crate) fn array_numbers(vm: &mut Vm, src: Value) -> Option<Vec<f64>> {
         return None;
     }
     if let Some(numbers) = crate::array::packed_doubles(vm, ptr) {
-        return Some(numbers.to_vec());
+        // Match the NaN encoding of an ordinary indexed read.
+        return Some(numbers.iter().map(|&n| Value::from_f64(n).as_f64_unchecked()).collect());
     }
     (0..len).map(|i| crate::array::array_get_dense(vm, ptr, i)?.as_f64()).collect()
 }
