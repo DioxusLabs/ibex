@@ -299,6 +299,7 @@ const GUIDE_OVERVIEW: &str = r#"# Ibex TS (v0.20) Quick Authoring Guide (`ibex3c
 ## 1. Workflow & Topics
 - Bootstrap `@ibex/{prelude,std}` for `tsc` & Stock Node: `ibex3c --ibx --init [dir]` (package-manager-safe `.ibex/packages/` when `package.json` exists)
 - Verify + 3-arm differential test (`native` + forced-checked `ibex-vm` + Stock Node): `ibex3c --ibx --test --fast kernel.ibx.ts`
+- Check every call sequence of a small model (`modelInit`, `action*`, `always*` exports; see `std/ibex-ts/pool.model.ibx.ts`): `ibex3c --ibx --model kernel.model.ibx.ts`
 - Zero-glue 1-language app integration: `import { fn } from "./kernel.ibx.ts"` directly in `app.ts` and build with `ibex build --aot app.ts -o app` (`IBEX_SEAM_STRICT=1` enforces 0 native declines)
 - Query stdlib signatures + `requires`/`ensures`: `ibex3c --ibx --guide std` or `--guide std/<mod>`
 - Compact prelude summary (prefer over 425-line `--ibx-prelude`): `ibex3c --ibx --guide prelude`

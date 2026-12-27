@@ -11,6 +11,7 @@ mod ssa_aot;
 mod typed_turn;
 mod ibx_cli;
 mod ibx_init;
+mod ibx_model;
 mod ibx_test;
 
 use std::{
