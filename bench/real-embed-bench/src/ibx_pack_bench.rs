@@ -177,7 +177,7 @@ globalThis.__audit_native = () => {{
         ("exact3-spring", "bench_spring", 113431, 2, 10, 17.74),
         ("exact3-pair-b", "bench_pair_b", 16600, 3, 20, 3.55),
         ("fuzzy-bm25-search", "bench_bm25", 159365, 3, 20, 3.60),
-        ("binary-crdt-merge", "bench_crdt", 41527, 3, 20, 7.70),
+        ("binary-crdt-merge", "bench_crdt", 41427, 3, 20, 7.70),
         ("json-token-scan", "bench_json", 162703, 2, 10, 6.80),
         ("spatial-hash-broadphase", "bench_spatial", 4483, 3, 10, 3.10),
     ];
@@ -480,7 +480,7 @@ globalThis.bench_crdt = () => {
                 OUT_LOG[po + 10] = 3; OUT_LOG[po + 11] = 0;
                 _dvO.setFloat32(po + 12, _dvA.getFloat32(pa + 12, true) + _dvB.getFloat32(pb + 12, true), true);
             } else {
-                const aWins = la > lb || (la === lb && na >= nb), winOp = aWins ? opa : opb;
+                const aWins = opa === 3 ? false : opb === 3 ? true : la > lb || (la === lb && na >= nb), winOp = aWins ? opa : opb;
                 if (winOp === 2) {
                     _dvO.setUint32(po, ka, true); _dvO.setUint32(po + 4, aWins ? la : lb, true); _dvO.setUint16(po + 8, aWins ? na : nb, true);
                     OUT_LOG[po + 10] = 2; OUT_LOG[po + 11] = 1; _dvO.setFloat32(po + 12, 0.0, true);

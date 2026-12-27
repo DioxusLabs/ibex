@@ -80,6 +80,7 @@ pub mod emit_wasm;
 pub mod emit_wasm_js;
 pub mod emit_worklet;
 pub mod falsify;
+pub mod faults;
 pub mod guide;
 pub mod ir;
 pub mod module_link;
@@ -156,6 +157,7 @@ pub use spec_guard::{
     check_theorem_lock,
 };
 pub use ir::{ContractMode, Module};
+pub use module_scope::strip_ibxm_prefix;
 pub use module_link::{LinkedSource, link_module_path, link_module_path_with_entry_src};
 pub use trap::{
     IBX_EMITTER_VERSION, IBX_SEAM_ABI_VERSION, IbxTrapCode, check_embeddable_module,

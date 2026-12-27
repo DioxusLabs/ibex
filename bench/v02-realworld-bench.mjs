@@ -494,7 +494,7 @@ function handMerge() {
         OUT_LOG[po + 10] = 3; OUT_LOG[po + 11] = 0;
         _dvO.setFloat32(po + 12, _dvA.getFloat32(pa + 12, true) + _dvB.getFloat32(pb + 12, true), true);
       } else {
-        const aWins = la > lb || (la === lb && na >= nb);
+        const aWins = opa === 3 ? false : opb === 3 ? true : la > lb || (la === lb && na >= nb);
         const winOp = aWins ? opa : opb;
         if (winOp === 2) {
           _dvO.setUint32(po, ka, true); _dvO.setUint32(po + 4, aWins ? la : lb, true); _dvO.setUint16(po + 8, aWins ? na : nb, true);
@@ -604,7 +604,7 @@ fn merge(a: &[u8], b: &[u8], out: &mut [u8]) -> i32 {
                 out[po + 10] = 3; out[po + 11] = 0;
                 out[po + 12..po + 16].copy_from_slice(&(sum as f32).to_le_bytes());
             } else {
-                let a_wins = la > lb || (la == lb && na >= nb);
+                let a_wins = if opa == 3 { false } else if opb == 3 { true } else { la > lb || (la == lb && na >= nb) };
                 let win_op = if a_wins { opa } else { opb };
                 if win_op == 2 {
                     out[po..po + 4].copy_from_slice(&ka.to_le_bytes());

@@ -35,6 +35,9 @@ pub struct CEmitOptions {
     pub ubsan: bool,
     /// Specification contract execution mode (`Boundary` default for production native builds).
     pub contracts: ContractMode,
+    /// Set `ibx_ran[<statement span>] = 1` before each statement. The caller declares `ibx_ran`.
+    /// @ref LLP 0020.031#31-code-that-never-ran — used only by the model search
+    pub mark_statements: bool,
 }
 
 impl Default for CEmitOptions {
@@ -45,6 +48,7 @@ impl Default for CEmitOptions {
             fast_build: false,
             ubsan: false,
             contracts: ContractMode::Boundary,
+            mark_statements: false,
         }
     }
 }
@@ -658,6 +662,10 @@ impl<'a> FnCEmitter<'a> {
 
     pub(crate) fn emit_stmts(&mut self, stmts: &[Stmt]) {
         for s in stmts {
+            if self.opts.mark_statements && !matches!(s, Stmt::Contract { .. }) {
+                self.write_indent();
+                let _ = writeln!(self.out, "ibx_ran[{}] = 1;", s.span());
+            }
             self.emit_stmt(s);
         }
     }

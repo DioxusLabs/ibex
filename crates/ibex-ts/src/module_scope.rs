@@ -46,7 +46,7 @@ pub(crate) fn assign_module_prefixes(
 }
 
 /// Strip a linker-generated `ibxm_{h8}_` (or `ibxm_{h8}_{n}_`) prefix to recover the source name.
-pub(crate) fn strip_ibxm_prefix(name: &str) -> &str {
+pub fn strip_ibxm_prefix(name: &str) -> &str {
     let Some(rest) = name.strip_prefix("ibxm_") else {
         return name;
     };

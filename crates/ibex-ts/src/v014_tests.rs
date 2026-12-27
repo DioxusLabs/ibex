@@ -844,3 +844,94 @@ console.log("OK " + (((h | 0) ^ ((c + n) | 0)) | 0));
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A slot whose generation reaches the reuse limit must be retired, not pushed onto the free stack,
+/// where `slotAlloc` would find it first and fail while usable slots remain.
+#[test]
+fn v014_slot_pool_retires_worn_out_slot() {
+    let dir = tmp_v014_dir("slot_retire");
+    let entry = dir.join("slot_retire.ibx.ts");
+    std::fs::write(
+        &entry,
+        r#"
+import { certify, requires, type InOut, type i32 } from "@ibex/prelude";
+import { slotAlloc, slotFree, slotIsLive, slotPoolInit } from "@ibex/std/pool";
+
+export function retireWornSlots(gens: InOut<Int32Array>, freeStack: InOut<Int32Array>): i32 {
+    certify("no-alloc", "bounds-eliminated", "no-trap", "terminates", "bit-exact");
+    requires(gens.length === 3 && freeStack.length === 3);
+    slotPoolInit(gens);
+    // Slots 0 and 1 each have one allocation left; slot 2 is fresh.
+    gens[0] = 2147483644;
+    gens[1] = 2147483644;
+
+    const a = slotAlloc(gens, freeStack, 0, 0, 0);
+    if (!a.ok || a.index !== 0 || a.gen !== 2147483645) return 1;
+    const fa = slotFree(gens, freeStack, a.nextFresh, a.freeTop, a.liveCount, a.index, a.gen);
+    if (!fa.ok || fa.freeTop !== 0 || fa.liveCount !== 0) return 2;
+    if (slotIsLive(gens, a.index, a.gen)) return 3;
+
+    // The retired slot must not block the unused ones.
+    const b = slotAlloc(gens, freeStack, fa.nextFresh, fa.freeTop, fa.liveCount);
+    if (!b.ok || b.index !== 1) return 4;
+    const c = slotAlloc(gens, freeStack, b.nextFresh, b.freeTop, b.liveCount);
+    if (!c.ok || c.index !== 2) return 5;
+
+    // Retiring slot 1 must not hide slot 2, which is already on the free stack.
+    const fc = slotFree(gens, freeStack, c.nextFresh, c.freeTop, c.liveCount, c.index, c.gen);
+    if (!fc.ok || fc.freeTop !== 1) return 6;
+    const fb = slotFree(gens, freeStack, fc.nextFresh, fc.freeTop, fc.liveCount, b.index, b.gen);
+    if (!fb.ok || fb.freeTop !== 1 || fb.liveCount !== 0) return 7;
+    const d = slotAlloc(gens, freeStack, fb.nextFresh, fb.freeTop, fb.liveCount);
+    if (!d.ok || d.index !== 2 || d.gen !== 3) return 8;
+
+    // Slots 0 and 1 are retired and slot 2 is live, so the pool is genuinely full.
+    const e = slotAlloc(gens, freeStack, d.nextFresh, d.freeTop, d.liveCount);
+    if (e.ok || e.liveCount !== 1) return 9;
+    return 100;
+}
+
+function benchMain(): i32 {
+    const gens = new Int32Array(3);
+    const freeStack = new Int32Array(3);
+    return retireWornSlots(gens, freeStack);
+}
+"#,
+    )
+    .unwrap();
+    let checked = check_and_certify_path(&entry, true).unwrap_or_else(|e| {
+        panic!("slot retirement kernel failed certification:\n{}", crate::format_diagnostics_human(&e));
+    });
+
+    let c_opts = crate::CEmitOptions { emit_main: true, ubsan: true, ..crate::CEmitOptions::default() };
+    let bin = dir.join("slot_retire_native");
+    crate::compile_c_to_binary(&crate::emit_c(&checked.module, &c_opts), &bin, &c_opts)
+        .expect("compile native C11");
+    let native = Command::new(&bin).output().expect("run native C11");
+    assert_eq!(
+        String::from_utf8_lossy(&native.stdout).trim(),
+        "OK 100",
+        "native slot retirement (a smaller number is the failing step):\n{}",
+        String::from_utf8_lossy(&native.stderr)
+    );
+
+    let js = emit_js(&checked.module, &JsEmitOptions::default());
+    std::fs::write(
+        dir.join("run.mjs"),
+        format!("{js}\nconsole.log('OK ' + benchMain());\n"),
+    )
+    .unwrap();
+    let compiled_js = Command::new("node")
+        .current_dir(&dir)
+        .arg("run.mjs")
+        .output()
+        .expect("run compiled JS");
+    assert_eq!(
+        String::from_utf8_lossy(&compiled_js.stdout).trim(),
+        "OK 100",
+        "compiled JS slot retirement:\n{}",
+        String::from_utf8_lossy(&compiled_js.stderr)
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -693,6 +693,7 @@ export function f(buf: Float64Array): void {
         contracts: ContractMode::Check,
         ubsan: false,
         fast_build: true,
+        mark_statements: false,
     });
     let h_src = emit_h(&cm.module, "v7c_");
     let rs_src = emit_rs(&cm.module, "v7c_", None);

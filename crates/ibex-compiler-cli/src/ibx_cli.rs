@@ -179,6 +179,9 @@ pub fn run_ibx_cli(args: &[OsString]) -> ExitCode {
     let mut run_init = false;
     let mut init_node_modules = false;
     let mut run_test = false;
+    let mut run_model = false;
+    let mut run_faults = false;
+    let mut run_prove = false;
     let mut test_filter: Option<String> = None;
     let mut test_no_node = false;
     let mut run_falsify = false;
@@ -212,6 +215,9 @@ pub fn run_ibx_cli(args: &[OsString]) -> ExitCode {
             "--init" => run_init = true,
             "--node-modules" => init_node_modules = true,
             "--test" => run_test = true,
+            "--model" => run_model = true,
+            "--faults" => run_faults = true,
+            "--prove" => run_prove = true,
             "--no-node" => test_no_node = true,
             "--filter" => {
                 i += 1;
@@ -472,7 +478,7 @@ pub fn run_ibx_cli(args: &[OsString]) -> ExitCode {
             }
             "-h" | "--help" => {
                 println!(
-                    "Usage: ibex3c --ibx <input.ibx.ts|-> [--target native|js|ibc|wasm] [--simd] [-o <out>] [--emit-c <out.c>] [--emit-h <out.h>] [--emit-rs <out.rs>] [--emit-seam-rs <out_seam.rs>] [--emit-dts <out.d.ts>] [--emit-swift <out.swift>] [--emit-modulemap <out.modulemap>] [--emit-kt <out.kt>] [--emit-jni-c <out_jni.c>] [--emit-proguard <out.pro>] [--depfile <out.d>] [--bundle <dir>] [--emit-leaves <dir> <files|dirs...>] [--init [dir] [--node-modules] [--json]] [--test <file.ibx.ts> [--fast] [--ubsan] [--filter <sub >] [--no-node] [--json]] [--module-name <name>] [--symbol-prefix <pfx>] [--jvm-package <pkg>] [--filename <virtual.ibx.ts>] [--contracts=erase|boundary|check] [--verify] [--falsify] [--self-audit] [--spec-lock <file>] [--spec-strength] [--explain] [--facts-at [file:]<line>] [--fix] [--fix-dry-run] [--fix-contracts] [--certify] [--certify-json] [--certify-strict] [--diagnostics-json] [--fast] [--ubsan] [--no-main] [--runner] [--ibx-prelude] [--guide [overview|prelude|idioms|errors|std|std/<mod>|all] [--json]]\nTip: Run `ibex3c --ibx --guide` (or `--guide prelude`, `--guide idioms`, `--guide std/<mod>`) for a compact authoring & stdlib reference (prefer over the 425-line `--ibx-prelude`)."
+                    "Usage: ibex3c --ibx <input.ibx.ts|-> [--target native|js|ibc|wasm] [--simd] [-o <out>] [--emit-c <out.c>] [--emit-h <out.h>] [--emit-rs <out.rs>] [--emit-seam-rs <out_seam.rs>] [--emit-dts <out.d.ts>] [--emit-swift <out.swift>] [--emit-modulemap <out.modulemap>] [--emit-kt <out.kt>] [--emit-jni-c <out_jni.c>] [--emit-proguard <out.pro>] [--depfile <out.d>] [--bundle <dir>] [--emit-leaves <dir> <files|dirs...>] [--init [dir] [--node-modules] [--json]] [--test <file.ibx.ts> [--fast] [--ubsan] [--filter <sub >] [--no-node] [--json]] [--model <file.ibx.ts> [--faults]] [--prove <file.ibx.ts>] [--module-name <name>] [--symbol-prefix <pfx>] [--jvm-package <pkg>] [--filename <virtual.ibx.ts>] [--contracts=erase|boundary|check] [--verify] [--falsify] [--self-audit] [--spec-lock <file>] [--spec-strength] [--explain] [--facts-at [file:]<line>] [--fix] [--fix-dry-run] [--fix-contracts] [--certify] [--certify-json] [--certify-strict] [--diagnostics-json] [--fast] [--ubsan] [--no-main] [--runner] [--ibx-prelude] [--guide [overview|prelude|idioms|errors|std|std/<mod>|all] [--json]]\nTip: Run `ibex3c --ibx --guide` (or `--guide prelude`, `--guide idioms`, `--guide std/<mod>`) for a compact authoring & stdlib reference (prefer over the 425-line `--ibx-prelude`)."
                 );
                 return ExitCode::SUCCESS;
             }
@@ -515,6 +521,7 @@ pub fn run_ibx_cli(args: &[OsString]) -> ExitCode {
             emit_main: false,
             contracts: contracts_mode,
             symbol_prefix: String::new(),
+            mark_statements: false,
         };
         let leaves_json = guide_json || certify_json || diagnostics_json;
         return match emit_leaf_pack(&refs, leaves_dir, &pack_opts, certify_strict) {
@@ -562,6 +569,27 @@ pub fn run_ibx_cli(args: &[OsString]) -> ExitCode {
             init_node_modules,
             guide_json || early_json,
         );
+    }
+    if run_prove {
+        let (Some(input_path), 3) = (input, args.len()) else {
+            return fail_early(2, "`--prove` takes one `.model.ibx.ts` file and no other options".into());
+        };
+        return crate::ibx_prove::run_ibx_prove(&input_path);
+    }
+    if run_faults && !run_model {
+        return fail_early(2, "`--faults` needs `--model <file.ibx.ts>`".into());
+    }
+    if run_model {
+        if args.len() != 3 + usize::from(run_faults) {
+            return fail_early(2, "`--model` takes one `.ibx.ts` file and optionally `--faults`".into());
+        }
+        let Some(input_path) = input else {
+            return fail_early(2, "`--model` requires an input `.ibx.ts` file".into());
+        };
+        if run_faults {
+            return crate::ibx_faults::run_ibx_faults(&input_path);
+        }
+        return crate::ibx_model::run_ibx_model(&input_path);
     }
     if run_test {
         let Some(input_path) = input else {
@@ -1074,6 +1102,7 @@ pub fn run_ibx_cli(args: &[OsString]) -> ExitCode {
         fast_build,
         ubsan,
         contracts: contracts_mode,
+        mark_statements: false,
     };
 
     let wants_embed = emit_swift_path.is_some()

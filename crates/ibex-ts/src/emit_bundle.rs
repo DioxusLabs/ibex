@@ -401,7 +401,9 @@ fn collect_ibx_inputs_inner(
                     && ep
                         .file_name()
                         .and_then(|n| n.to_str())
-                        .is_some_and(|s| s.ends_with(".ibx.ts"))
+                        // Models sit beside their module and must not ship in the pack.
+                        // @ref LLP 0020.029#35-models-in-this-repository — `<name>.model.ibx.ts`
+                        .is_some_and(|s| s.ends_with(".ibx.ts") && !s.ends_with(".model.ibx.ts"))
                 {
                     out.push(ep);
                 }

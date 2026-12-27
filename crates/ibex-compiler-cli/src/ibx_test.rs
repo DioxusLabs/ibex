@@ -27,7 +27,13 @@ use ibex_ts::{
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
-struct PrivateTempDir(PathBuf);
+pub(crate) struct PrivateTempDir(PathBuf);
+
+impl PrivateTempDir {
+    pub(crate) fn path(&self) -> &Path {
+        &self.0
+    }
+}
 
 impl Drop for PrivateTempDir {
     fn drop(&mut self) {
@@ -35,7 +41,7 @@ impl Drop for PrivateTempDir {
     }
 }
 
-fn create_private_temp_dir(prefix: &str) -> Result<PrivateTempDir, String> {
+pub(crate) fn create_private_temp_dir(prefix: &str) -> Result<PrivateTempDir, String> {
     let base = std::env::temp_dir();
     let pid = std::process::id();
     for _ in 0..1024 {
@@ -377,6 +383,7 @@ fn run_native_arm(
         fast_build: opts.fast_build,
         ubsan: opts.ubsan,
         contracts: opts.contracts,
+        mark_statements: false,
     };
     let mut c_src = emit_c(module, &c_opts);
     c_src.push_str("\n#include <stdio.h>\n#include <inttypes.h>\n");
