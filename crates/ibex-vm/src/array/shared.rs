@@ -38,6 +38,21 @@ pub(super) fn detach(vm: &mut Vm, saved: usize, len: usize) -> Result<HeapPtr32,
     Ok(owner)
 }
 
+/// `value` itself, after a shared literal has been given its own storage. Block moves need this:
+/// they write the storage directly, and declining would leave the slow path's holey result.
+pub(crate) fn private(vm: &mut Vm, value: Value) -> Result<Value, Value> {
+    let Some(ptr) = value.as_ptr().filter(|_| value.is_object()) else { return Ok(value) };
+    // SAFETY: the kind is checked before the header is read as an array's.
+    let hdr = unsafe { *vm.heap.ptr_to_raw(ptr).cast::<CellHeader>() };
+    if hdr.kind() != Some(CellKind::Array) || hdr.aux() != ElementsKind::SharedSmis as u16 {
+        return Ok(value);
+    }
+    let saved = vm.push_root(value);
+    let owner = detach(vm, saved, hdr.extra as usize);
+    vm.pop_roots(saved);
+    owner.map(Value::from_object).map_err(|_| vm.make_range_error("Out of memory"))
+}
+
 pub(super) fn grow(
     vm: &mut Vm,
     owner: HeapPtr32,

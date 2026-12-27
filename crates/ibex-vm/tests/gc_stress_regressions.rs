@@ -554,3 +554,28 @@ fn proxy_recursion_throws_instead_of_overflowing_the_stack() {
     let out = vm.get_global("__out");
     assert_eq!(vm.format_value(out), r#"[["RangeError"],["RangeError"],"function","object","TypeError","TypeError"]"#);
 }
+
+/// Array.prototype.join has a C path that charges nothing and a Rust path that charges for long
+/// pieces. Only plain runs with nursery room take the first, so both must agree on the price.
+#[test]
+fn join_charges_long_pieces_alike_under_stress() {
+    let src = r#"
+        let total = 0;
+        for (const n of [10, 1000, 1022, 1023, 1024, 1500, 2040, 3000]) {
+            const s = "x".repeat(n);
+            total += [s, 1].join().length + [1, s, null].join("--").length + [s, s].join("").length;
+            total += [0.5, 2.5].join(s).length + [1, 2, 3].join(s).length;
+        }
+        globalThis.__out = total;
+    "#;
+    let run = |stress: bool| {
+        let ibc = compile_source(src, &CompileOptions::default()).expect("compile");
+        let mut vm = Vm::new(VmConfig { lockdown: false, ..VmConfig::default() }).expect("vm");
+        vm.heap.gc_stress = stress;
+        vm.state.gc_stress = u32::from(stress);
+        vm.run_module(ibc).expect("run");
+        let out = vm.get_global("__out");
+        (vm.format_value(out), vm.fuel_spent())
+    };
+    assert_eq!(run(false), run(true));
+}

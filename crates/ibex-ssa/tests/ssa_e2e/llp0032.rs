@@ -325,6 +325,11 @@ fn shared_literals_keep_array_callback_fuel() {
         "return a.some((q) => q > 9) ? 1 : a.every((q) => q > 0) ? 2 : 3;",
         // A write first makes a private copy.
         "a[1] = 7; let t = 0; a.forEach((q) => { t += q; }); a.push(1); return t + a.length;",
+        // So must copying and moving elements leave no holes behind.
+        "const b = a.slice(1); let t = 0; b.forEach((q) => { t += q; }); return t + a.length;",
+        "const b = a.splice(1, 2); let t = 0; b.forEach((q) => { t += q; }); a.forEach((q) => { t += q; }); return t;",
+        "const b = a.splice(1, 1, 8, 9); let t = b[0]; a.forEach((q) => { t += q; }); return t + a.length;",
+        "let t = a.shift(); a.forEach((q) => { t += q; }); return t + a.length;",
     ] {
         let src = format!(
             "let s = 0; function f(a) {{ {body} }} for (let i = 0; i < 20; i++) s += f([1, 2, 3, 4]); s;"

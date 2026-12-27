@@ -5,7 +5,7 @@
 
 use crate::object::{
     alloc_array, alloc_native_fn, alloc_object_with_proto, array_get, array_len, array_push,
-    array_set_length, get_prop_by_atom, prototype_of, to_int32, value_to_number,
+    array_set_length, get_prop_by_atom, prototype_of, to_int32,
 };
 use crate::string::value_to_bool;
 use crate::vm::Vm;

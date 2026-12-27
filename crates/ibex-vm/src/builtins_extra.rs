@@ -13,7 +13,7 @@ use crate::collections::{
 use crate::object::{
     alloc_array, alloc_native_fn, alloc_object_with_proto, array_get, array_has, array_len,
     array_push, array_set_length, get_prop_by_atom, get_prop_result, prototype_of,
-    set_prototype_of, to_int32, value_to_number,
+    set_prototype_of, to_int32,
 };
 use crate::string::{heap_string_to_rust, value_to_bool};
 use crate::vm::{BoundCallback, IterKind, Vm};

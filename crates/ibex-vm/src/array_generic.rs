@@ -425,6 +425,8 @@ pub fn builtin_array_pop(vm: &mut Vm, this_val: Value) -> Result<Value, Value> {
 }
 
 pub fn builtin_array_shift(vm: &mut Vm, this_val: Value) -> Result<Value, Value> {
+    #[cfg(feature = "jit")]
+    let this_val = crate::array::shared::private(vm, this_val)?;
     if let Some(res) = crate::pic_cache::try_fast_array_shift(vm, this_val)? {
         return Ok(res);
     }
@@ -579,6 +581,8 @@ pub fn builtin_array_splice(vm: &mut Vm, this_val: Value, args: &[Value]) -> Res
         return Err(scope.vm().make_type_error("Array length exceeds 2^53 - 1"));
     }
     let tv = scope.get(h_this);
+    #[cfg(feature = "jit")]
+    let tv = crate::array::shared::private(scope.vm(), tv)?;
     let items: Vec<Value> = (2..args.len()).map(|i| scope.slice_get(h_args, i)).collect();
     if let Some(removed) = crate::array_bulk::splice(scope.vm(), tv, start, del_count, &items)? {
         return Ok(removed);
