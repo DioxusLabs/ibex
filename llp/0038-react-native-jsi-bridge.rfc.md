@@ -54,7 +54,18 @@ Every value and pointer crossing `ibex_jsi.h` obeys a single ownership rule per 
 
 ---
 
-## 5. Non-Goals & Constraints
+## 5. Time Zone
+
+`Date` and `Intl` use the time zone of the operating system. [`time_zone.rs`](../crates/ibex-jsi/src/time_zone.rs) gives it to the VM through the `host-time-zone` interface (`LLP 0019.003 §3`).
+
+- **Name:** the `TZ` variable if it is set, else the `persist.sys.timezone` property on Android and a link on other systems (`/var/db/timezone/localtime` on an iPhone, `/etc/localtime` elsewhere, also in the iOS Simulator). A name without rules means UTC.
+- **Rules:** read from the database of the system, so the library does not bundle a copy. Jiff parses them, which adds 288,040 bytes (3.5%) to a stripped Android arm64 program and 132,672 bytes (1.7%) to one for the iOS Simulator. On Android, prefer `/apex/com.android.tzdata`, an updatable module, to the copy in `/system`. An Android 13 phone had version 2026c in the first and 2022a in the second.
+- **Changes:** the user can select another zone while the app runs. A read of a local time asks the system whether the zone changed (`notify_check` on Apple platforms, the serial number of the property on Android). On Apple platforms ask at most every 100 ms, because one `notify_check` takes about 14,000 ns in the iOS Simulator. React Native 0.89.1 does not forward this change. An existing `Intl.DateTimeFormat` keeps its zone.
+- **Startup:** nothing is read until a script first needs a local time. Only a zone that a script names needs the list of all zones.
+
+---
+
+## 6. Non-Goals & Constraints
 
 - `crates/ibex-jsi` must never depend on React Native C++ headers or `cxx`/`bindgen` at Cargo build time.
 - The crate must compile and pass its non-source tests with `--no-default-features --features intl,web-apis` (precompiled `.ibc` only, no runtime compiler).

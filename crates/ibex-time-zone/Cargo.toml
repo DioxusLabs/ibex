@@ -1,0 +1,13 @@
+[package]
+name = "ibex-time-zone"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Time zone rules that hosts give to ibex-vm"
+
+[dependencies]
+ibex-vm = { path = "../ibex-vm", features = ["host-time-zone"] }
+jiff = { version = "0.2.46", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+jiff = { version = "0.2.46", default-features = false, features = ["std", "tzdb-bundle-always"] }

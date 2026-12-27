@@ -276,9 +276,9 @@ fn os_csprng_fill(dest: &mut [u8]) -> Result<(), String> {
     }
 }
 
-/// @ref LLP 0019.003#3-built-in-identity-and-discovery — only the standalone
-/// host supplies transition rules. Instants and local times use different
-/// offsets during skipped or repeated wall-clock hours.
+/// @ref LLP 0019.003#3-built-in-identity-and-discovery — the host supplies the
+/// transition rules. Instants and local times use different offsets during
+/// skipped or repeated wall-clock hours.
 #[cfg(feature = "host-time-zone")]
 pub trait TimeZone: core::fmt::Debug + Send + Sync {
     fn name(&self) -> &str;
@@ -286,6 +286,11 @@ pub trait TimeZone: core::fmt::Debug + Send + Sync {
     fn local_offset_seconds(&self, wall_ms: i64) -> i32;
     fn display_name(&self, utc_ms: i64) -> String;
     fn lookup(&self, name: &str) -> Option<Arc<dyn TimeZone>>;
+    /// The zone to use from now on, if this one is out of date. Every read of
+    /// a local time asks this, so the usual answer must be cheap.
+    fn refreshed(&self) -> Option<Arc<dyn TimeZone>> {
+        None
+    }
 }
 
 /// Script realms and workers share the main thread's zone. Release the lock
@@ -305,7 +310,10 @@ impl HostTimeZone {
     }
 
     pub(crate) fn current(&self) -> Arc<dyn TimeZone> {
-        self.0.read().unwrap().clone()
+        let zone = self.0.read().unwrap().clone();
+        let Some(new) = zone.refreshed() else { return zone };
+        self.replace(new.clone());
+        new
     }
 }
 
@@ -324,7 +332,7 @@ pub struct HostEnv {
     /// Local time zone offset in minutes east of UTC (e.g. `0` for UTC, `-480` for UTC-8,
     /// `+540` for UTC+9). JS `Date.prototype.getTimezoneOffset()` returns `-tz_offset_minutes`.
     pub tz_offset_minutes: i32,
-    /// When supplied by a standalone host, takes precedence over the fixed offset.
+    /// When supplied by the host, takes precedence over the fixed offset.
     #[cfg(feature = "host-time-zone")]
     pub time_zone: Option<HostTimeZone>,
     /// Optional pluggable RNG backing `Math.random()` and `Vm::host_random_bytes`.

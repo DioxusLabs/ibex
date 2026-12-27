@@ -13,6 +13,7 @@ members = [
     "crates/ibex-seam",
     "crates/ibex-inspect",
     "crates/ibex-intl",
+    "crates/ibex-time-zone",
     "crates/ibex-web-data",
   "crates/ibex-web-core",
     "crates/ibex-native-abi",
