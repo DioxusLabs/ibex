@@ -44,13 +44,14 @@ size_t currentLocale(char* out, size_t capacity) noexcept {
     static const auto locale = JLocale::javaClassStatic();
     static const auto getDefault =
         locale->getStaticMethod<JLocale::javaobject(JLocaleCategory::javaobject)>("getDefault");
+    // Never deleted: if `exit` deletes it on a thread without JNI, fbjni aborts the process.
     static const auto format = [] {
-      const auto category = JLocaleCategory::javaClassStatic();
-      return jni::make_global(category->getStaticFieldValue(
-          category->getStaticField<JLocaleCategory::javaobject>("FORMAT")));
+      auto category = JLocaleCategory::javaClassStatic();
+      const auto field = category->getStaticField<JLocaleCategory::javaobject>("FORMAT");
+      return jni::make_global(category->getStaticFieldValue(field)).release();
     }();
     static const auto toLanguageTag = locale->getMethod<jstring()>("toLanguageTag");
-    const std::string tag = toLanguageTag(getDefault(locale, format.get()))->toStdString();
+    const std::string tag = toLanguageTag(getDefault(locale, format))->toStdString();
     if (tag.size() <= capacity) {
       std::memcpy(out, tag.data(), tag.size());
     }
