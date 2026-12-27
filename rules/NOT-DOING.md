@@ -66,6 +66,10 @@ standalone host has the explicit scope trade below.
   `LLP 1208.000` (`expo/exact3` `rules/DEFERRED.md`) keeps Exact 3's first-party Rust crates pure
   Rust and defers `LLP 0020.004` §4–§6 (`js/ibex-leaf-api`, `js/ibex/src/leaves.rs`,
   `js/ibex-search-kernel`) until after Beta and `LLP 1208` S2 under a new consumer-backed Spec.
+- **An `actions`/`always` format for testing async code for races.** In a blind trial
+  (2026-12), agents who only read the code found the same three of four bugs as agents with
+  the tool, faster and with fewer tokens. Reconsider if a real race in async code running
+  on Ibex gets past review.
 
 ## Process not doing
 
