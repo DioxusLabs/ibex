@@ -45,8 +45,8 @@ const str = (b, start = 0, end = b.length) => Buffer.from(b.subarray(start, end)
 const anyBytes = (n) => { const same = int(0, 7) ? null : pick([0, 255, 127, 128]); return Uint8Array.from({ length: n }, () => same ?? int(0, 255)); };
 /** Up to `n` pieces from a list of strings and byte arrays, joined, with the odd random byte. */
 const join = (pieces, n) => Uint8Array.from(many(int(0, n), () => (int(0, 19) ? pick(pieces) : anyBytes(1))).flatMap((p) => [...(typeof p === 'string' ? latin1(p) : p)]));
-/** `[bytes, start, end]`, with something else on both sides of the part that counts. */
-const inside = (part) => { const before = anyBytes(int(0, 3)), after = pick([anyBytes(int(0, 3)), part.slice(0, 4)]); return [Uint8Array.of(...before, ...part, ...after), before.length, before.length + part.length]; };
+/** `[bytes, start, end]`, with something else on both sides of the part that counts. Now and then `end` comes too early. */
+const inside = (part) => { const before = anyBytes(int(0, 3)), after = pick([anyBytes(int(0, 3)), part.slice(0, 4)]); return [Uint8Array.of(...before, ...part, ...after), before.length, before.length + (int(0, 7) ? part.length : int(0, part.length))]; };
 /** A range of `b` that may be invalid. */
 const range = (b) => int(0, 5) ? [int(0, b.length), int(0, b.length)].sort((x, y) => x - y) : [pick([-1, 0, 1, b.length + 1, I32_MAX, I32_MIN]), pick([-1, 0, b.length, b.length + 1, I32_MAX])];
 /** Output of about the size needed, full of leftovers, and an offset that may be invalid. */
@@ -124,7 +124,7 @@ check('trimAsciiRange', (n) => inside(join([' ', '\t', '\n', '\r', '\0', '\v', '
 
 const K = json.JsonTokenKind;
 const JSON_PIECES = ['"', '"', '"', '\\', '\\u', '\\u00e9', '\\uD83D', '\\n', '\\"', '\\/', '\\x', '\x11', '\x19\x11\x12\x13', '0', '1', '9', '12', '-', '+', '.', 'e', 'E', '{', '}', '[', ']', ':', ',', ' ', '\t', '\n', '\r', 'true', 'false', 'null', 'tru', 'nullx', 'a', 'f', 'g', 'G', '@', '`', '/'];
-const jsonNumber = () => pick(['', '-']) + pick(['0', '1', '10', '007', '']) + pick(['', '', '.', '.5', '.05']) + pick(['', '', 'e', 'E+', 'e-', 'e5', 'E+07', 'e-1']) + pick(['', '', ',', 'x', '.', 'e']);
+const jsonNumber = () => pick(['', '-']) + pick(['0', '1', '10', '007', '']) + pick(['', '', '.', '.5', '.05']) + pick(['', '', 'e', 'E+', 'e-', 'e5', 'E+07', 'e-1', `e${pick([...'*,./:'])}5`]) + pick(['', '', ',', 'x', '.', 'e']);
 const jsonString = () => `"${many(int(0, 4), () => pick(['a', ' ', '\x7f', '\xe9', '\\n', '\\\\', '\\"', '\\u00e9', `\\u${many(4, () => pick(['0', '9', 'a', 'F', 'c', 'D', '\x10', '\x19', 'g', '@', '/', ':', '`', 'G'])).join('')}`, '\x1f', '\n'])).join('')}${pick(['"', '"', '"', ''])}`;
 const jsonText = (n) => inside(join([...JSON_PIECES, jsonNumber(), jsonString()], 1 + n / 5));
 const none = (kind) => ({ kind });
@@ -243,7 +243,8 @@ check('base64UrlDecode', ...decodes(codec.base64UrlDecode, 'base64url', canonica
 
 // ---------- pool ----------
 
-const span = (b) => { const [s, e] = range(b); return { off: s, len: (e - s) | 0 }; };
+/** Now and then `off + len` passes 2^31. */
+const span = (b) => { const [s, e] = range(b); return int(0, 9) ? { off: s, len: (e - s) | 0 } : { off: int(0, b.length + 1), len: I32_MAX - int(0, 1) }; };
 const spanOk = (b, s) => s.off >= 0 && s.len >= 0 && s.off + s.len <= b.length;
 const spanText = (b, s) => (spanOk(b, s) ? str(b, s.off, s.off + s.len) : null);
 const letters = (n) => Uint8Array.from({ length: int(0, 1 + n / 4) }, () => int(97, 98));
@@ -285,12 +286,14 @@ const runs = (trans, accept, b) => { let s = 0; for (const x of b) { s = trans[s
 check('dfaRunRange', (n) => { const [t, a, b] = machine(n); return [t, a, b, ...(int(0, 4) ? [0, b.length] : range(b))]; }, (t, a, b, start, end) => assert.equal(dfa.dfaRunRange(t, a, STATES, b, start, end), validRange(b, start, end) ? runs(t, a, b.subarray(start, end)) : 0));
 check('dfaMatch', machine, (t, a, b) => assert.equal(dfa.dfaMatch(t, a, STATES, b), runs(t, a, b)));
 check('dfaInitDead', () => [table()], (t) => { dfa.dfaInitDead(t); assert.ok(t.every((x) => x === -1)); });
-const builds = (build, bytesOf) => (t, state, ...rest) => { const want = t.slice(); if (state >= 0 && state < STATES) for (const b of bytesOf(...rest)) want[state * 256 + b] = rest.at(-1); build(t, state, ...rest); assert.deepEqual(t, want); };
+const builds = (build, bytesOf) => (t, state, ...rest) => { const want = t.slice(); if (state >= 0 && state < t.length / 256) for (const b of bytesOf(...rest)) want[state * 256 + b] = rest.at(-1); build(t, state, ...rest); assert.deepEqual(t, want); };
+/** The last state of the largest table that `dfaRunRange` accepts. */
+const largest = (...rest) => [[new Int32Array(4096 * 256).fill(-1), 4095, ...rest, 1]];
 const anyState = () => (int(0, 5) ? int(0, STATES - 1) : pick([-1, STATES, I32_MAX, I32_MIN]));
 const anyByte = () => (int(0, 5) ? int(0, 255) : pick([-1, 0, 255, 256, I32_MAX]));
-check('dfaSetByte', () => [table(), anyState(), anyByte(), int(-1, 2)], builds(dfa.dfaSetByte, (b) => (b >= 0 && b <= 255 ? [b] : [])));
-check('dfaSetRange', () => [table(), anyState(), anyByte(), anyByte(), int(-1, 2)], builds(dfa.dfaSetRange, (lo, hi) => (lo >= 0 && hi <= 255 ? many(Math.max(0, hi - lo + 1), (_, i) => lo + i) : [])));
-check('dfaSetBytes', (n) => [table(), anyState(), anyBytes(int(0, n)), int(-1, 2)], builds(dfa.dfaSetBytes, (chars) => chars));
+check('dfaSetByte', () => [table(), anyState(), anyByte(), int(-1, 2)], builds(dfa.dfaSetByte, (b) => (b >= 0 && b <= 255 ? [b] : [])), largest(97));
+check('dfaSetRange', () => [table(), anyState(), anyByte(), anyByte(), int(-1, 2)], builds(dfa.dfaSetRange, (lo, hi) => (lo >= 0 && hi <= 255 ? many(Math.max(0, hi - lo + 1), (_, i) => lo + i) : [])), largest(97, 99));
+check('dfaSetBytes', (n) => [table(), anyState(), anyBytes(int(0, n)), int(-1, 2)], builds(dfa.dfaSetBytes, (chars) => chars), largest(latin1('az')));
 
 // ---------- Every function has a check ----------
 
