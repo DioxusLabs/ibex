@@ -71,7 +71,13 @@ fn emit_report(report: &VerifyReport, as_json: bool) -> ExitCode {
     } else {
         println!(
             "ibex3-verify: {} (trials={}, fuel={}, findings={})",
-            if report.passed { "PASS" } else { "FAIL" },
+            if report.passed {
+                "PASS"
+            } else if report.has_errors() {
+                "FAIL"
+            } else {
+                "INCOMPLETE"
+            },
             report.trials_run,
             report.fuel_spent,
             report.findings.len()
@@ -90,11 +96,19 @@ fn emit_report(report: &VerifyReport, as_json: bool) -> ExitCode {
                 f.message
             );
         }
+        if !report.complete && !report.has_errors() {
+            println!(
+                "  stopped after {} orders with more left to try; raise --max-schedules to go on",
+                report.trials_run
+            );
+        }
     }
     if report.passed {
         ExitCode::SUCCESS
-    } else {
+    } else if report.has_errors() {
         ExitCode::from(1)
+    } else {
+        ExitCode::from(3)
     }
 }
 
@@ -347,6 +361,7 @@ fn cmd_sim(args: &[String]) -> Result<ExitCode, String> {
         Box::new(KvHostModel::new()),
         host_cfg.clone(),
     )?;
+    let mut stopped_at_limit = false;
     let (trials, fuel, findings) = match mode.as_str() {
         "schedule" => {
             let cfg = ScheduleExploreConfig {
@@ -360,6 +375,7 @@ fn cmd_sim(args: &[String]) -> Result<ExitCode, String> {
                 ..ScheduleExploreConfig::default()
             };
             let rep = HostScheduleExplorer::explore(&world, &cfg, &[], None)?;
+            stopped_at_limit = rep.stopped_at_limit;
             (rep.schedules_explored as u64, rep.total_fuel, rep.findings)
         }
         "fault-sweep" => {
@@ -389,7 +405,7 @@ fn cmd_sim(args: &[String]) -> Result<ExitCode, String> {
         other => return Err(format!("unknown --mode '{other}'")),
     };
 
-    let report = VerifyReport::from_findings(
+    let mut report = VerifyReport::from_findings(
         world.source_sha256().to_owned(),
         world.ibc_sha256().to_owned(),
         seed,
@@ -398,6 +414,9 @@ fn cmd_sim(args: &[String]) -> Result<ExitCode, String> {
         String::new(),
         findings,
     );
+    if stopped_at_limit {
+        report = report.stopped_early();
+    }
     Ok(emit_report(&report, as_json))
 }
 
