@@ -678,7 +678,7 @@ IBEX_NATIVE_BODY int ibex_try_call_native_body IBEX_NATIVE_PARAMETERS {
                 if ((slow_args[0] & PTAG_MASK) == PTAG_STRING) {
                     uint32_t sp_off = (uint32_t)slow_args[0], smeta, su;
                     memcpy(&smeta, cage + sp_off, 4);
-                    if ((smeta & FLAG_TWO_BYTE) == 0u && str_raw_view(vm, cage, cage + sp_off, smeta, &sep_p, &su, &sep_len) && sep_len <= 2048u) {
+                    if ((smeta & FLAG_TWO_BYTE) == 0u && str_raw_view(vm, cage, cage + sp_off, smeta, &sep_p, &su, &sep_len) && sep_len < 1000u) {
                         sep_ok = 1;
                     } else sep_ok = 0;
                 } else sep_ok = 0;
@@ -749,7 +749,8 @@ IBEX_NATIVE_BODY int ibex_try_call_native_body IBEX_NATIVE_PARAMETERS {
                                 if ((em & FLAG_TWO_BYTE) != 0u) { all_ok = 0; break; }
                                 const uint8_t *ep; uint32_t eu, eb;
                                 if (!str_raw_view(vm, cage, cage + sp, em, &ep, &eu, &eb)) { all_ok = 0; break; }
-                                if (eb > 2048u - total) { all_ok = 0; break; }
+                                /* join_reserve charges a piece this long, so leave it to Rust. */
+                                if (eb > 2048u - total || sep_len + eb >= 1024u) { all_ok = 0; break; }
                                 total += eb;
                             }
                             if (all_ok) {

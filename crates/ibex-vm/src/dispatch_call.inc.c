@@ -736,7 +736,7 @@ L_enter_construct: ;
             memcpy(&aproto, ap + 8, 4);
             memcpy(&aprops, ap + 16, 4);
             if ((ameta & 0xffu) != CELL_ARRAY || aproto != vm->array_proto || aprops != 0u
-                || (argc >= 2u && regs[base + 1] == ETAG_TRUE && (ameta >> 16) > 1u)) {
+                || (argc >= 2u && regs[base + 1] == ETAG_TRUE && !ELEMENTS_HAVE_NO_HOLES(ameta >> 16))) {
                 regs[dst] = ETAG_FALSE;
                 NEXT_AT(ip + OP_LEN_CALL_BUILTIN);
             }

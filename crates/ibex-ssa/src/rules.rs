@@ -378,9 +378,11 @@ pub(crate) fn run_with_dominators(
                 HirOp::GuardIndex { val: inner, .. } | HirOp::F64ToI32(inner) => match hir.inst(inner).op {
                     // ToInt32 retains the low word. GuardIndex must still
                     // reject unsigned property keys beyond i32::MAX.
+                    // `x` replaces a number, so it must not be a boolean.
                     HirOp::I32ToF64(x) | HirOp::U32ToF64(x)
-                        if matches!(hir.insts[idx].op, HirOp::F64ToI32(_))
-                            || matches!(hir.inst(inner).op, HirOp::I32ToF64(_)) => {
+                        if (matches!(hir.insts[idx].op, HirOp::F64ToI32(_))
+                            || matches!(hir.inst(inner).op, HirOp::I32ToF64(_)))
+                            && hir.val_ty(x).repr != Repr::Bool => {
                         replace[val.0 as usize] = Some(x);
                         hir.insts[idx].dead = true;
                         changed = true;
@@ -690,11 +692,15 @@ pub(crate) fn run_with_dominators(
         // Unwrap `BoxF64(x)` / `I32ToF64(x)` inside `DeoptState` maps AND `Terminator::Return(v)`!
         // Both `emit_all_deopt_stubs` and `Terminator::Return` call `materialize_val_to_scr0`
         // lazily at exit/deopt, eliminating dead `BoxF64`/`I32ToF64` from hot loop headers!
+        // They box by representation, so keep `I32ToF64` of a boolean: `+(a < b)` is 1, not true.
+        let (insts, val_to_inst) = (&hir.insts, &hir.val_to_inst);
+        let is_bool = |v: ValId| insts[val_to_inst[v.0 as usize].0 as usize].ty.repr == Repr::Bool;
         for b in &mut hir.blocks {
             if let Terminator::Return(ref mut v) = b.term {
                 for _ in 0..4 {
-                    let iid = hir.val_to_inst[v.0 as usize];
-                    match hir.insts[iid.0 as usize].op {
+                    let iid = val_to_inst[v.0 as usize];
+                    match insts[iid.0 as usize].op {
+                        HirOp::I32ToF64(inner) if is_bool(inner) => break,
                         HirOp::BoxF64(inner) | HirOp::I32ToF64(inner) | HirOp::BoxBool(inner) => {
                             *v = inner;
                             changed = true;
@@ -708,8 +714,9 @@ pub(crate) fn run_with_dominators(
             for (_, v) in &mut d.reg_map {
                 let mut cur = *v;
                 for _ in 0..4 {
-                    let iid = hir.val_to_inst[cur.0 as usize];
-                    match hir.insts[iid.0 as usize].op {
+                    let iid = val_to_inst[cur.0 as usize];
+                    match insts[iid.0 as usize].op {
+                        HirOp::I32ToF64(inner) if is_bool(inner) => break,
                         HirOp::BoxF64(inner) | HirOp::I32ToF64(inner) | HirOp::BoxBool(inner) => {
                             cur = inner;
                             changed = true;

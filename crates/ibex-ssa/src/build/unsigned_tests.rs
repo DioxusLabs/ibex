@@ -77,6 +77,32 @@ fn unsigned_conversion_folds_for_bitwise_consumers_but_keeps_index_checks() {
     assert!(matches!(h.blocks[0].term, Terminator::Return(v) if v == bits));
 }
 
+/// Returns and exits box a value by its representation. `+(a < b)` and `(a < b) | 0` are numbers,
+/// so dropping their conversion would turn 1 into true.
+#[test]
+fn numbers_made_from_booleans_stay_numbers() {
+    for truncate in [false, true] {
+        let mut h = HirFunction::new(0, 2, 0);
+        let bb = h.new_block(0);
+        let a = h.add_block_param(bb, ValueType::UNBOXED_F64);
+        let b = h.add_block_param(bb, ValueType::UNBOXED_F64);
+        let less = h.emit(bb, 0, ValueType::UNBOXED_BOOL, HirOp::F64Cmp { op: crate::hir::CmpOp::Lt, a, b });
+        let mut n = h.emit(bb, 0, ValueType::UNBOXED_F64, HirOp::I32ToF64(less));
+        if truncate {
+            n = h.emit(bb, 0, ValueType::UNBOXED_I32, HirOp::F64ToI32(n));
+        }
+        let deopt = h.add_deopt(DeoptState { bc_pc: 1, reg_map: vec![(0, n)] });
+        let tagged = h.emit(bb, 1, ValueType::TAGGED_OBJECT, HirOp::LoadGlobal);
+        h.emit(bb, 1, ValueType::UNBOXED_F64, HirOp::GuardNum { val: tagged, deopt });
+        h.blocks[0].term = Terminator::Return(n);
+        crate::rules::run_rules(&mut h);
+        let Terminator::Return(returned) = h.blocks[0].term else { panic!("no return") };
+        for v in [returned, h.deopts[deopt as usize].reg_map[0].1] {
+            assert_ne!(h.val_ty(v).repr, crate::hir::Repr::Bool, "truncate={truncate}");
+        }
+    }
+}
+
 #[cfg(all(
     feature = "jit",
     unix,

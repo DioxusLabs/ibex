@@ -312,3 +312,58 @@ fn osr_preserves_loop_parameters_across_budget_refills() {
         assert_eq!(vm.fuel_spent(), fuel);
     }
 }
+
+/// The JIT shares the backing of a repeated integer literal. The guard before inlined array
+/// callbacks once rejected that kind, so each call charged one unit instead of one per element.
+#[test]
+fn shared_literals_keep_array_callback_fuel() {
+    for body in [
+        "let t = 0; a.forEach((q) => { t += q; }); return t;",
+        "return a.map((q) => q + 1).length;",
+        "return a.filter((q) => q > 1).length;",
+        "return a.reduce((p, q) => p + q, 0);",
+        "return a.some((q) => q > 9) ? 1 : a.every((q) => q > 0) ? 2 : 3;",
+        // A write first makes a private copy.
+        "a[1] = 7; let t = 0; a.forEach((q) => { t += q; }); a.push(1); return t + a.length;",
+        // So must copying and moving elements leave no holes behind.
+        "const b = a.slice(1); let t = 0; b.forEach((q) => { t += q; }); return t + a.length;",
+        "const b = a.splice(1, 2); let t = 0; b.forEach((q) => { t += q; }); a.forEach((q) => { t += q; }); return t;",
+        "const b = a.splice(1, 1, 8, 9); let t = b[0]; a.forEach((q) => { t += q; }); return t + a.length;",
+        "let t = a.shift(); a.forEach((q) => { t += q; }); return t + a.length;",
+    ] {
+        let src = format!(
+            "let s = 0; function f(a) {{ {body} }} for (let i = 0; i < 20; i++) s += f([1, 2, 3, 4]); s;"
+        );
+        let (out, fuel) = run_interp(&src, None, false);
+        for hot in [1, 5, 5000] {
+            for gc in [false, true] {
+                let (jit_out, jit_fuel, _) = run_jit(&src, hot, gc, true);
+                assert_eq!((&jit_out, jit_fuel), (&out, fuel), "hot={hot} gc={gc}: {body}");
+            }
+        }
+    }
+}
+
+/// Turning a loop counter into an i32 leaves it with integer and f64 users. `i >>> 0` is an integer
+/// user, but it was once given the f64 copy, and then read whatever was in the integer register.
+#[test]
+fn narrowed_counters_keep_integer_and_float_users_apart() {
+    for (body, expected) in [
+        ("for (let i = 0; i < 5; i++) out[i] = (i >>> 0) + i;", "0,2,4,6,8,0,0,0"),
+        ("for (let i = 0; i < 5; i++) out[i] = (i >>> 0) * 0.5;", "0,0.5,1,1.5,2,0,0,0"),
+        ("for (let i = 0; i < 5; i++) out[i] = (i >>> 32) / 2 + (i | 0) + i / 4;", "0,1.75,3.5,5.25,7,0,0,0"),
+        ("let i = 0; for (; i < 5; i++) out[i] = (~i >>> 0) - i; out[5] = (i >>> 0) + i;", "4294967295,4294967293,4294967291,4294967289,4294967287,10,0,0"),
+        ("for (let i = 4; i >= 0; i--) out[i] = (i >>> 0) + i;", "0,2,4,6,8,0,0,0"),
+        ("for (let i = 0; i < 5; i++) for (let j = 0; j < 3; j++) out[i] += (j >>> 0) + (i >>> 0) + j;", "6,9,12,15,18,0,0,0"),
+    ] {
+        let src = format!(
+            "function f(out) {{ {body} }} let s; for (let k = 0; k < 40; k++) {{ const o = new Float64Array(8); f(o); s = o.join(); }} s;"
+        );
+        let (out, fuel) = run_interp(&src, None, false);
+        assert!(out.contains(expected), "{body}: {out}");
+        for hot in [1, 5, 20] {
+            let (jit_out, jit_fuel, _) = run_jit(&src, hot, false, true);
+            assert_eq!((&jit_out, jit_fuel), (&out, fuel), "hot={hot}: {body}");
+        }
+    }
+}

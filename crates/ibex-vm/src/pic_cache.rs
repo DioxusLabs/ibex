@@ -725,6 +725,9 @@ pub(crate) fn try_fast_array_slice(
         return Ok(None);
     }
     let ek = hdr.aux();
+    // @ref LLP 0032.003#2.3 — a shared literal is packed, and copying only reads it.
+    #[cfg(feature = "jit")]
+    let ek = if ek == ibex_heap::ElementsKind::SharedSmis as u16 { ibex_heap::ElementsKind::PackedValues as u16 } else { ek };
     let st_raw = vm.heap.ptr_to_raw(storage);
     let is_dbl = ek == ibex_heap::ElementsKind::PackedDouble as u16;
     if is_dbl {

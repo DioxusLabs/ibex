@@ -1186,7 +1186,7 @@ uint64_t ibex_jit_call_builtin(VmState *vm, uint32_t bid, const uint64_t *args, 
         uint32_t ameta, aproto, aprops;
         memcpy(&ameta, ap, 4); memcpy(&aproto, ap + 8, 4); memcpy(&aprops, ap + 16, 4);
         if ((ameta & 0xffu) != CELL_ARRAY || aproto != vm->array_proto || aprops != 0u
-            || (argc >= 2u && args[1] == ETAG_TRUE && (ameta >> 16) > 1u)) {
+            || (argc >= 2u && args[1] == ETAG_TRUE && !ELEMENTS_HAVE_NO_HOLES(ameta >> 16))) {
             return ETAG_FALSE;
         }
         if (__builtin_expect(vm->fast_array_valid_epoch == vm->proto_epoch, 1)) return ETAG_TRUE;

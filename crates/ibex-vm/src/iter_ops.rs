@@ -767,7 +767,11 @@ pub fn builtin_is_fast_array(vm: &mut Vm, args: &[Value]) -> Value {
     let packed_only = args.get(1).copied() == Some(Value::TRUE);
     if packed_only {
         let ek = arr.header.aux();
-        if ek != ElementsKind::PackedDouble as u16 && ek != ElementsKind::PackedValues as u16 {
+        let no_holes = ek == ElementsKind::PackedDouble as u16 || ek == ElementsKind::PackedValues as u16;
+        // @ref LLP 0032.003#2.3 — a shared literal has no holes. Rejecting it would change fuel.
+        #[cfg(feature = "jit")]
+        let no_holes = no_holes || ek == ElementsKind::SharedSmis as u16;
+        if !no_holes {
             return Value::FALSE;
         }
     }

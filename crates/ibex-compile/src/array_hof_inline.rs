@@ -2,7 +2,7 @@
 //! for inline arrow and anonymous function-expression callbacks (`LLP 0007.021` §2.2).
 //!
 //! Guards on `IsFastArray(arr, true)` (which verifies `CELL_ARRAY`, `proto === Array.prototype`,
-//! zero own properties, packed `PackedDouble`/`PackedValues` storage with zero holes, and
+//! zero own properties, `PackedDouble`/`PackedValues`/`SharedSmis` storage with zero holes, and
 //! unmodified `Array.prototype.{map,filter,some,every,forEach,constructor}` + `Array[Symbol.species]`).
 //! On any guard miss (holes, proxies, non-arrays, overridden prototypes), falls back to the
 //! standard method call so ES2024 semantics are preserved identically.
@@ -274,7 +274,7 @@ impl<'m, 's, 'a> Lower<'m, 's, 'a> {
         let end_lbl = self.ir.label();
         self.ir.branch(Opcode::JFalse, &[guard_reg], slow_lbl);
 
-        // Fast path: clean packed array (`ek <= 1`), unmodified Array.prototype methods & species.
+        // Fast path: clean array without holes, unmodified Array.prototype methods & species.
         let len_reg = self.alloc()?;
         self.emit(Opcode::GetLength, &[len_reg, arr_reg]);
         let idx_reg = self.alloc()?;
