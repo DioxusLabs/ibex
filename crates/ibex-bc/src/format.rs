@@ -189,6 +189,7 @@ pub struct ModuleBuilder {
     pub(crate) func_lines: Vec<Vec<LineEntry>>,
     pub(crate) func_source_files: Vec<Option<u32>>,
     pub(crate) func_packages: Vec<u32>,
+    pub(crate) non_strict: Vec<u16>,
     cap_manifest: Option<CapManifest>,
 }
 
@@ -340,6 +341,11 @@ impl ModuleBuilder {
         self.func_source_files[idx] = Some(str_id);
     }
 
+    /// Let property stores in `fn_id` ignore a refusal, as non-strict code does.
+    pub fn set_non_strict(&mut self, fn_id: u16) {
+        self.non_strict.push(fn_id);
+    }
+
     /// Record an already-interned package identifier string ID for `fn_id` in `FunctionMeta::package_str`.
     pub fn set_func_package_str(&mut self, fn_id: u16, str_id: u32) {
         let idx = fn_id as usize;
@@ -424,6 +430,7 @@ impl ModuleBuilder {
         let funcs_off = out.len() as u32;
         let has_packages =
             crate::pack_meta::encode_funcs(&self.funcs, &code_offs, &self.func_packages, &mut out);
+        crate::pack_meta::mark_non_strict(&mut out[funcs_off as usize..], &self.non_strict);
 
         // 8. Optional trailing compact DWARF-style delta-encoded debug section
         // @ref LLP 0005.003#step-0--delete-syntaxnormalize-codegen-round-trip--add-per-function-file-attribution — per-function source_file_str in debug section
@@ -716,6 +723,11 @@ impl<'a> ModuleView<'a> {
     /// Decode only a function's `flags` word without reading the exception table.
     pub fn function_flags(&self, id: u32) -> Option<u16> {
         crate::pack_meta::decode_func_flags(self.bytes, &self.header, id)
+    }
+
+    /// Whether the compiler marked a function's property stores as non-strict.
+    pub fn function_is_non_strict(&self, id: u32) -> bool {
+        crate::pack_meta::decode_func_non_strict(self.bytes, &self.header, id) == Some(true)
     }
 
     /// Decode only a function's `num_regs` count without reading the exception table.

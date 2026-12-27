@@ -277,6 +277,41 @@ mod tests {
     }
 
     #[test]
+    fn non_strict_mark_survives_in_small_and_overflow_records() {
+        let build = |marked: &[u16]| {
+            let mut mb = ModuleBuilder::new();
+            let name_str = mb.intern_string("f");
+            // More than 63 parameters need an overflow record.
+            for num_params in [0, 100, 0, 100] {
+                mb.add_function(FuncBuild {
+                    name_str,
+                    num_regs: 101,
+                    num_params,
+                    num_ics: 0,
+                    num_upvalues: 0,
+                    flags: 0,
+                    code: vec![Opcode::RetUndef as u8],
+                    handlers: vec![],
+                });
+            }
+            for &id in marked {
+                mb.set_non_strict(id);
+            }
+            mb.finish()
+        };
+        let (plain, marked) = (build(&[]), build(&[2, 3]));
+        assert_eq!(plain.len(), marked.len());
+        let (a, b) = (verify_module_header(&plain).unwrap(), verify_module_header(&marked).unwrap());
+        for id in 0..4 {
+            assert!(!a.function_is_non_strict(id));
+            assert_eq!(b.function_is_non_strict(id), id >= 2);
+            assert_eq!(a.function_meta(id), b.function_meta(id));
+            verify_function(&b, id).unwrap();
+        }
+        assert!(!b.function_is_non_strict(4));
+    }
+
+    #[test]
     fn debug_line_table_round_trip_and_verification() {
         let mut mb = ModuleBuilder::new();
         let name = mb.intern_string("demo");
