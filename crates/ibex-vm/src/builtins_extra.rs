@@ -412,20 +412,25 @@ pub fn call_builtin_extra(
         }
         BuiltinId::StringIterator => crate::string_es2024::builtin_string_iterator(vm, this),
         // Extended Math
-        BuiltinId::MathTan => Ok(Value::from_f64(value_to_number(vm, args.first().copied().unwrap_or(Value::NAN)).tan())),
-        BuiltinId::MathAsin => Ok(Value::from_f64(value_to_number(vm, args.first().copied().unwrap_or(Value::NAN)).asin())),
-        BuiltinId::MathAcos => Ok(Value::from_f64(value_to_number(vm, args.first().copied().unwrap_or(Value::NAN)).acos())),
-        BuiltinId::MathAtan => Ok(Value::from_f64(value_to_number(vm, args.first().copied().unwrap_or(Value::NAN)).atan())),
+        BuiltinId::MathTan => Ok(Value::from_f64(crate::coerce::to_number(vm, args.first().copied().unwrap_or(Value::NAN))?.tan())),
+        BuiltinId::MathAsin => Ok(Value::from_f64(crate::coerce::to_number(vm, args.first().copied().unwrap_or(Value::NAN))?.asin())),
+        BuiltinId::MathAcos => Ok(Value::from_f64(crate::coerce::to_number(vm, args.first().copied().unwrap_or(Value::NAN))?.acos())),
+        BuiltinId::MathAtan => Ok(Value::from_f64(crate::coerce::to_number(vm, args.first().copied().unwrap_or(Value::NAN))?.atan())),
         BuiltinId::MathAtan2 => {
-            let y = value_to_number(vm, args.first().copied().unwrap_or(Value::NAN));
-            let x = value_to_number(vm, args.get(1).copied().unwrap_or(Value::NAN));
+            // Converting y can run user code that moves x.
+            let saved = vm.push_root(args.get(1).copied().unwrap_or(Value::NAN));
+            let y = crate::coerce::to_number(vm, args.first().copied().unwrap_or(Value::NAN));
+            let x = vm.root_at(saved);
+            vm.pop_roots(saved);
+            let y = y?;
+            let x = crate::coerce::to_number(vm, x)?;
             Ok(Value::from_f64(y.atan2(x)))
         }
-        BuiltinId::MathLog2 => Ok(Value::from_f64(value_to_number(vm, args.first().copied().unwrap_or(Value::NAN)).log2())),
-        BuiltinId::MathLog10 => Ok(Value::from_f64(value_to_number(vm, args.first().copied().unwrap_or(Value::NAN)).log10())),
-        BuiltinId::MathCbrt => Ok(Value::from_f64(value_to_number(vm, args.first().copied().unwrap_or(Value::NAN)).cbrt())),
+        BuiltinId::MathLog2 => Ok(Value::from_f64(crate::coerce::to_number(vm, args.first().copied().unwrap_or(Value::NAN))?.log2())),
+        BuiltinId::MathLog10 => Ok(Value::from_f64(crate::coerce::to_number(vm, args.first().copied().unwrap_or(Value::NAN))?.log10())),
+        BuiltinId::MathCbrt => Ok(Value::from_f64(crate::coerce::to_number(vm, args.first().copied().unwrap_or(Value::NAN))?.cbrt())),
         BuiltinId::MathSign => {
-            let x = value_to_number(vm, args.first().copied().unwrap_or(Value::NAN));
+            let x = crate::coerce::to_number(vm, args.first().copied().unwrap_or(Value::NAN))?;
             let r = if x.is_nan() || x == 0.0 { x } else if x > 0.0 { 1.0 } else { -1.0 };
             Ok(Value::from_f64(r))
         }

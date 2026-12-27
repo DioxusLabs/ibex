@@ -105,3 +105,61 @@ fn typed_array_slice_into_an_overlapping_species_view_copies_front_to_back() {
         "20,20,20,60|30,40,50,40|20,20,20,60|30,40,50,40|20,20,20,60|30,40,50,40",
     );
 }
+
+// Found by comparing generated programs with Node. The interpreter, JIT and AOT all agreed on NaN.
+#[test]
+fn math_functions_convert_objects_and_reject_bigints_and_symbols() {
+    check(
+        r#"
+        const out = [];
+        for (const name of ["sign", "cbrt", "tan", "asin", "acos", "atan", "log2", "log10"]) {
+            const f = Math[name];
+            const calls = [];
+            const one = { valueOf() { calls.push(name); return 1; } };
+            const rejects = [1n, Symbol()].every((v) => {
+                try { f(v); return false; } catch (e) { return e instanceof TypeError; }
+            });
+            let thrown;
+            try { f({ valueOf() { throw "stop"; } }); } catch (e) { thrown = e; }
+            const same = Object.is(f(one), f(1)) && Object.is(f([1]), f(1)) && Object.is(f([]), f(0));
+            if (!same || !rejects || thrown !== "stop" || calls.length !== 1) out.push(name);
+        }
+        out.push(Object.is(Math.sign(-0), -0), Number.isNaN(Math.sign()));
+        return out.join();
+        "#,
+        "true,true",
+    );
+}
+
+#[test]
+fn atan2_converts_y_then_x_and_keeps_x_alive() {
+    check(
+        r#"
+        const order = [];
+        const arg = (name, value) => ({ valueOf() {
+            order.push(name);
+            for (let i = 0; i < 200; i++) order.last = [i, {}]; // give the collector work
+            return value;
+        } });
+        const r = Math.atan2(arg("y", 1), arg("x", 1));
+        let thrown = "";
+        try { Math.atan2({ valueOf() { throw "y"; } }, arg("late", 1)); } catch (e) { thrown = e; }
+        return [r === Math.atan2(1, 1), order.join(""), thrown].join();
+        "#,
+        "true,yx,y",
+    );
+}
+
+#[test]
+fn apply_converts_an_array_like_length() {
+    check(
+        r#"
+        const like = (length) => ({ length, 0: 1, 1: 5, 2: 9 });
+        let thrown = "";
+        try { Math.max.apply(null, like({ valueOf() { throw "len"; } })); } catch (e) { thrown = e; }
+        return [Math.max.apply(null, like({ valueOf() { return 2; } })),
+            Reflect.apply(Math.max, null, like([2])), Math.max.apply(null, like("3")), thrown].join();
+        "#,
+        "5,5,9,len",
+    );
+}

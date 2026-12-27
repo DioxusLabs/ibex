@@ -312,3 +312,29 @@ fn osr_preserves_loop_parameters_across_budget_refills() {
         assert_eq!(vm.fuel_spent(), fuel);
     }
 }
+
+/// The JIT shares the backing of a repeated integer literal. The guard before inlined array
+/// callbacks once rejected that kind, so each call charged one unit instead of one per element.
+#[test]
+fn shared_literals_keep_array_callback_fuel() {
+    for body in [
+        "let t = 0; a.forEach((q) => { t += q; }); return t;",
+        "return a.map((q) => q + 1).length;",
+        "return a.filter((q) => q > 1).length;",
+        "return a.reduce((p, q) => p + q, 0);",
+        "return a.some((q) => q > 9) ? 1 : a.every((q) => q > 0) ? 2 : 3;",
+        // A write first makes a private copy.
+        "a[1] = 7; let t = 0; a.forEach((q) => { t += q; }); a.push(1); return t + a.length;",
+    ] {
+        let src = format!(
+            "let s = 0; function f(a) {{ {body} }} for (let i = 0; i < 20; i++) s += f([1, 2, 3, 4]); s;"
+        );
+        let (out, fuel) = run_interp(&src, None, false);
+        for hot in [1, 5, 5000] {
+            for gc in [false, true] {
+                let (jit_out, jit_fuel, _) = run_jit(&src, hot, gc, true);
+                assert_eq!((&jit_out, jit_fuel), (&out, fuel), "hot={hot} gc={gc}: {body}");
+            }
+        }
+    }
+}

@@ -1345,7 +1345,13 @@ pub(crate) fn create_list_from_array_like(
                     return Err(e);
                 }
             };
-            let n = value_to_number(vm, len_val);
+            let n = match crate::coerce::to_number(vm, len_val) {
+                Ok(n) => n,
+                Err(e) => {
+                    vm.pop_roots(r_arr);
+                    return Err(e);
+                }
+            };
             let raw_len = if n.is_nan() || n <= 0.0 {
                 0u64
             } else if n >= u64::MAX as f64 {
