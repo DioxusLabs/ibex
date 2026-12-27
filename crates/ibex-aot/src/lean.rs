@@ -43,11 +43,10 @@ const SUPER_SPREAD: u16 = 413;
 /// Gives the iterator of a generator function the prototype that belongs to it.
 const GENERATOR: u16 = 503;
 /// Builtins that read the frame of their caller, with their names in `BuiltinId`.
-const READS_FRAME: [(u16, &str); 12] = [
+const READS_FRAME: [(u16, &str); 11] = [
     // `ln_generator` passes the closure that this one reads.
     (EVAL, "Eval"), (405, "HostCapResolve"), (SUPER, "CallSuper"), (SUPER_SPREAD, "CallSuperSpread"), (414, "CallArgc"), (415, "CallSuperForward"),
     (462, "GetNewTarget"), (502, "TagArgumentsObj"), (GENERATOR, "SetGeneratorProto"), (565, "CacheTemplateObject"), (592, "SloppyArguments"),
-    (602, "AsyncGenAwait"),
 ];
 
 /// Is the whole body of `fa` expressible here?

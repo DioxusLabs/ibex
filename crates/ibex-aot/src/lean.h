@@ -117,8 +117,8 @@ static void ln_forget(uint32_t at) {
     else ln_rare[at - LN_PROPS - LN_PUTS].tag = 0;
 }
 LN_NI void ln_forget_forms(void);
-/* How many times that has happened. */
-static uint32_t ln_age;
+/* How many times that has happened, and which module owns this unit. */
+static uint32_t ln_age, ln_owner_mod = UINT32_MAX;
 /* A prototype has changed, or the collector has moved old objects. */
 static void ln_flush(void) {
     LGuard *g = ln_held;
@@ -130,8 +130,12 @@ static void ln_flush(void) {
     if (n > LN_LOG) for (n = 0; n < LN_PROPS + LN_PUTS + LN_RARE; n++) ln_forget(n);
     else while (n != 0) ln_forget(ln_log[--n]);
 }
-/* What owns the root area. The runtime calls `flush`. */
-static const struct { void (*flush)(void); } ln_unit = { ln_flush };
+static int32_t ln_drain(VmState *vm, CallFrame *base_fp, uint64_t *base_regs, const uint32_t *rust_mt_len, const uint8_t *pause_flag, const uint8_t *ovf_flag);
+/* What owns the root area. The runtime calls `flush` and `drain`. */
+static const struct {
+    void (*flush)(void);
+    int32_t (*drain)(VmState *vm, CallFrame *base_fp, uint64_t *base_regs, const uint32_t *rust_mt_len, const uint8_t *pause_flag, const uint8_t *ovf_flag);
+} ln_unit = { ln_flush, ln_drain };
 /* `flat` is 1 when all calls can pass the further arguments on the stack. Above that bit it holds the place in
  * `ln_passes` of a function that only passes on a value: what it has, or the property `key` of that. */
 typedef struct { LFn fn; uint16_t params, flags, rest, flat; } LEntry;

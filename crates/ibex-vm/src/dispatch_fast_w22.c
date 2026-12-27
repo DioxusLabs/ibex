@@ -287,7 +287,8 @@ int32_t ibex_try_drain_c_microtasks_fast(VmState *vm, CallFrame *base_fp, uint64
     uint32_t budget = vm->fuel_budget_left;
     if (budget == 0u) return 1; /* no slice: the ordinary drain reports the stop */
 
-    uint32_t head = 0u;
+    uint32_t head = vm->c_microtasks_head;
+    vm->c_microtasks_head = 0u;
     while (head < vm->c_microtasks_len) {
         uint8_t *cage = vm->cage_base;
         CMicrotaskJob job = vm->c_microtasks[head];

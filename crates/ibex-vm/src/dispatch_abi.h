@@ -19,7 +19,7 @@
 #define DISPATCH_VERIFY_ERR 4
 
 /* AOT ABI constants (exact lockstep with crates/ibex-vm/src/abi.rs) */
-#define IBEX_AOT_ABI_VERSION 19u
+#define IBEX_AOT_ABI_VERSION 20u
 #define FUNC_FLAG_CLASS_CTOR 1u
 #define FUNC_FLAG_NEEDS_ARGC 2u
 #define FUNC_FLAG_DERIVED_CTOR (1u << 7)
@@ -238,7 +238,7 @@ struct VmState {
     ObjectAssignEntry *assign_cache;
     uint32_t array_ctor, array_ctor_slot;
     const BoundFnFast *bound_fn_fast; uint32_t num_bound_fn_fast, set_add_slot;
-    uint32_t join_active, nursery_epoch_refs; CMicrotaskJob *c_microtasks; uint32_t c_microtasks_len, c_microtasks_cap, proxy_set_shapes[4], proxy_set_slots[4]; ObjectRestEntry *rest_cache; GenProtoEntry *gen_proto_cache; const InstanceOfEntry *instanceof_cache;
+    uint32_t join_active, nursery_epoch_refs; CMicrotaskJob *c_microtasks; uint32_t c_microtasks_len, c_microtasks_cap, c_microtasks_head, proxy_set_shapes[4], proxy_set_slots[4]; ObjectRestEntry *rest_cache; GenProtoEntry *gen_proto_cache; const InstanceOfEntry *instanceof_cache;
     uint32_t map_proto_shape, map_set_slot, iter_proto_clean_epoch, ta_subarray_clean_epoch;
     uint32_t uint8_array_proto, int32_array_proto, float64_array_proto,
         proto_mutation_epoch, match_props_shape, obj_hash_epoch, regexp_split_valid_epoch;
@@ -293,10 +293,8 @@ struct VmState {
 #endif
     uint32_t *lean_sp, *lean_base, *lean_end; uintptr_t lean_limit; const void *lean_owner; uint32_t lean_deep_chain; uintptr_t native_low, native_reserve;
     StrAppendTip str_append_tips[12];
-#ifdef IBEX_HOST_ASYNC_CONTEXT
     /* Bit 0: async context active (1 when set). Bit 31: promise hooks active. */
     uint32_t async_context_flags;
-#endif
 #ifdef IBEX_SSA_ABI
     const struct AotEditRow *aot_edit_rows;
 #endif

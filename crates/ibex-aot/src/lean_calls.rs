@@ -28,12 +28,12 @@ pub(super) fn fixed_roots(fa: &FuncAnalysis, webs: &Webs, leaves: &[bool]) -> Ve
 /// Builtin methods with a quick form in `lean_natives.h`: their name, the number of arguments, and the receiver. That
 /// is an array, a map or a set, a string, a string or an array, a regular expression, a view, a function, or the object
 /// with the function itself.
-const FORMS: [(&str, std::ops::RangeInclusive<usize>, Of); 57] = [
+const FORMS: [(&str, std::ops::RangeInclusive<usize>, Of); 58] = [
     ("push", 1..=1, Of::Array), ("pop", 0..=0, Of::Array), ("at", 1..=1, Of::Array), ("join", 0..=1, Of::Array),
     ("get", 1..=1, Of::Collection), ("has", 1..=1, Of::Collection), ("set", 2..=2, Of::Collection), ("add", 1..=1, Of::Collection), ("delete", 1..=1, Of::Collection),
     ("charCodeAt", 1..=1, Of::Text), ("charAt", 1..=1, Of::Text), ("slice", 0..=2, Of::List), ("substring", 1..=2, Of::Text), ("concat", 1..=1, Of::List),
     ("startsWith", 1..=1, Of::Text), ("endsWith", 1..=1, Of::Text), ("localeCompare", 1..=1, Of::Text), ("includes", 1..=1, Of::List), ("indexOf", 1..=1, Of::List),
-    ("test", 1..=1, Of::Pattern), ("exec", 1..=1, Of::Pattern), ("match", 1..=1, Of::Text), ("search", 1..=1, Of::Text), ("replace", 2..=2, Of::Text),
+    ("test", 1..=1, Of::Pattern), ("exec", 1..=1, Of::Pattern), ("match", 1..=1, Of::Text), ("search", 1..=1, Of::Text), ("replace", 2..=2, Of::Text), ("split", 1..=1, Of::Text),
     ("isArray", 1..=1, Of::Holder), ("is", 2..=2, Of::Holder), ("keys", 1..=1, Of::Holder), ("hasOwn", 2..=2, Of::Holder), ("fromCharCode", 1..=1, Of::Holder), ("isInteger", 1..=1, Of::Holder), ("isSafeInteger", 1..=1, Of::Holder),
     ("imul", 2..=2, Of::Holder), ("clz32", 1..=1, Of::Holder), ("floor", 1..=1, Of::Holder), ("ceil", 1..=1, Of::Holder), ("round", 1..=1, Of::Holder), ("trunc", 1..=1, Of::Holder), ("max", 2..=2, Of::Holder), ("min", 2..=2, Of::Holder),
     ("getInt8", 1..=2, Of::View), ("getUint8", 1..=2, Of::View), ("getInt16", 1..=2, Of::View), ("getUint16", 1..=2, Of::View), ("getInt32", 1..=2, Of::View), ("getUint32", 1..=2, Of::View), ("getFloat32", 1..=2, Of::View), ("getFloat64", 1..=2, Of::View),

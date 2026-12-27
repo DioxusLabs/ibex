@@ -19,7 +19,7 @@
     X(includes, BID_STRING_INCLUDES, CELL_STRING_INLINE) X(includes_value, BID_ARRAY_INCLUDES, CELL_ARRAY) \
     X(indexOf, BID_STRING_INDEX_OF, CELL_STRING_INLINE) X(indexOf_value, BID_ARRAY_INDEX_OF, CELL_ARRAY) \
     X(test, BID_REGEXP_TEST, CELL_REGEXP) X(exec, BID_REGEXP_EXEC, CELL_REGEXP) \
-    X(match, BID_STRING_MATCH, CELL_STRING_INLINE) X(search, BID_STRING_SEARCH, CELL_STRING_INLINE) X(replace, BID_STRING_REPLACE, CELL_STRING_INLINE) \
+    X(match, BID_STRING_MATCH, CELL_STRING_INLINE) X(search, BID_STRING_SEARCH, CELL_STRING_INLINE) X(replace, BID_STRING_REPLACE, CELL_STRING_INLINE) X(split, BID_STRING_SPLIT, CELL_STRING_INLINE) \
     X(isArray, BID_ARRAY_IS_ARRAY, 0) X(is, BID_OBJECT_IS, 0) X(keys, BID_OBJECT_KEYS, 0) X(hasOwn, BID_OBJECT_HAS_OWN, 0) X(fromCharCode, BID_STRING_FROM_CHAR_CODE, 0) \
     X(isInteger, BID_NUMBER_IS_INTEGER, 0) X(isSafeInteger, BID_NUMBER_IS_SAFE_INTEGER, 0) \
     X(imul, BID_MATH_IMUL, 0) X(clz32, BID_MATH_CLZ32, 0) X(floor, BID_MATH_FLOOR, 0) X(ceil, BID_MATH_CEIL, 0) \
@@ -759,6 +759,12 @@ LN_IN int ln_lacks_byte(const uint8_t *p, uint32_t n, uint8_t b) {
         if ((w - UINT64_C(0x0101010101010101)) & ~w & UINT64_C(0x8080808080808080)) return 0;
         if (i + 8u == n) return 1;
     }
+}
+/* `s.split(sep)` for short one-byte text and string or one-pass regexp delimiter. */
+LN_LEAF_STORE uint32_t lq_split(uint32_t s, uint32_t sep) {
+    LN_VM;
+    uint64_t r;
+    return LIKELY(ln_std[LQ_split] != 1u) && inline_try_str_split_fast(vm, cage, UNP(s), UNP(sep), &r) ? (uint32_t)r : SV_EMPTY;
 }
 /* `s.replace(o, by)` without a match */
 LN_LEAF_STORE uint32_t lq_replace(uint32_t s, uint32_t o, uint32_t by) {

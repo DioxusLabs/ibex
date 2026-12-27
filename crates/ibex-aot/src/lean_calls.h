@@ -343,6 +343,11 @@ LN_NI uint32_t ln_native(LRoot *top, uint32_t cv, uint32_t tv, const uint32_t *a
         if (v != SV_EMPTY || vm->status != DISPATCH_OK) return v;
         break;
     }
+    case BID_STRING_SPLIT: {
+        uint64_t r;
+        if (argc == 1u && inline_try_str_split_fast(vm, cage, UNP(tv), UNP(args[0]), &r)) return (uint32_t)r;
+        break;
+    }
     default: break;
     }
     return ln_native_wide(top, cv, tv, args, argc);
@@ -583,9 +588,9 @@ static const LNative ln_natives[512] = {
     [BID_OBJECT_KEYS] = ln_call_any, [BID_OBJECT_HAS_OWN] = ln_call_any, [BID_ARRAY_MAP] = ln_call_any, [BID_ARRAY_FILTER] = ln_call_any, [BID_ARRAY_REDUCE] = ln_call_any,
     [BID_ARRAY_FOR_EACH] = ln_call_any, [BID_ARRAY_SOME] = ln_call_any, [BID_ARRAY_EVERY] = ln_call_any, [BID_ARRAY_FIND] = ln_call_any,
     [BID_INVOKE_HOST_CAP] = ln_call_any, [BID_INVOKE_EXTERNAL_NATIVE] = ln_call_any, [BID_REFLECT_APPLY] = ln_reflect_apply, [BID_REFLECT_GET] = ln_reflect_get,
-    [BID_MAP_FOR_EACH] = ln_call_any, [BID_SET_FOR_EACH] = ln_call_any,
+    [BID_MAP_FOR_EACH] = ln_call_any, [BID_SET_FOR_EACH] = ln_call_any, [BID_PROMISE_RESOLVE] = ln_promise_resolve,
 };
-LN_IN LNative ln_native_of(uint32_t bid) { return bid >= 512u ? ln_call_any : ln_natives[bid] != NULL ? ln_natives[bid] : ln_direct; }
+LN_IN LNative ln_native_of(uint32_t bid) { return bid == BID_PROMISE_RESOLVE_DIRECT ? ln_resolve_direct : bid >= 512u ? ln_call_any : ln_natives[bid] != NULL ? ln_natives[bid] : ln_direct; }
 LN_NI uint32_t ln_call(LRoot *top, uint32_t cv, uint32_t tv, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t argc) {
     LN_VM;
     if (LIKELY(TAG(cv) == 0)) {
@@ -952,6 +957,15 @@ LN_NI uint32_t ln_builtin(LRoot *top, uint32_t bid, const uint32_t *args, uint32
     LN_VM;
     uint32_t r;
     if (bid == BID_REFLECT_APPLY && argc == 3u && (ln_spread(vm, top, args[0], args[1], args[2], &r) || (r = ln_text_of(args[0], args[2])) != SV_EMPTY)) return r;
+    if ((bid == 572u || (bid >= 601u && bid <= 603u)) && argc >= 1u && argc <= 3u) {
+        uint64_t w[3] = { UNP(args[0]), argc > 1u ? UNP(args[1]) : ETAG_UNDEFINED, argc > 2u ? UNP(args[2]) : ETAG_UNDEFINED }, out = ETAG_UNDEFINED;
+        if (bid == 572u ? ibex_try_await_promise_pending_fast(vm, cage, w, argc, &out) : ibex_try_async_gen_fast(vm, cage, bid, w, argc, &out)) {
+            vm->record_box_floor = 0;
+            if (LIKELY(pack_sv_noalloc(out, &r))) return r;
+            ENTER();
+            return ln_ret(vm, out);
+        }
+    }
     return ln_builtin_slow(top, bid, args, argc);
 }
 
@@ -1456,7 +1470,7 @@ LN_NI int32_t ln_enter(VmState *vm, CallFrame *fp, uint64_t *out, IbexAotFn old,
     if (vm->lean_owner == NULL || vm->lean_sp == vm->lean_base + consts) {
         if (UNLIKELY(!ln_claim(vm))) return old(vm, fp, out);
         if (vm->lean_owner == NULL) memset(vm->lean_base, 0, consts * 4u);
-        vm->lean_owner = &ln_unit;
+        vm->lean_owner = &ln_unit; ln_owner_mod = fp->mod_id;
         if (ln_stack_low == 0) ln_stack_low = ln_stack_bound();
         vm->lean_limit = ln_stack_low;
         vm->lean_sp = vm->lean_base + consts;

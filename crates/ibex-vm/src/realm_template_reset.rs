@@ -750,6 +750,7 @@ impl Vm {
             }
             c_microtasks.fill(crate::abi::CMicrotaskJob::default());
             self.state.c_microtasks_len = 0;
+            self.state.c_microtasks_head = 0;
             unhandled_rejections.clear();
             #[cfg(feature = "host-async-context")]
             {
@@ -915,10 +916,7 @@ impl Vm {
         self.state.fast_ext_ctx = core::ptr::null_mut();
         self.state.fast_ext_mod_id = u32::MAX;
         self.state.fast_ext_guards = 0;
-        #[cfg(feature = "host-async-context")]
-        {
-            self.state.async_context_flags = 0;
-        }
+        self.state.async_context_flags = 0;
         if !self.modules.is_empty() {
             self.activate_module(tmpl.active_module);
         } else {

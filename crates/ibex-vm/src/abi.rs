@@ -349,7 +349,7 @@ pub struct JitLoop {
 }
 
 /// Current AOT ABI version verified at module registration time.
-pub const IBEX_AOT_ABI_VERSION: u32 = 19;
+pub const IBEX_AOT_ABI_VERSION: u32 = 20;
 
 /// Maximum native C-stack recursion depth for AOT functions (protects 512 KiB iOS stacks).
 pub const AOT_MAX_DEPTH: u32 = 256;
@@ -1071,6 +1071,7 @@ pub struct VmState {
     pub c_microtasks: *mut CMicrotaskJob,
     pub c_microtasks_len: u32,
     pub c_microtasks_cap: u32,
+    pub c_microtasks_head: u32,
     /// 4-entry cache mapping Proxy handler `shape_id` -> `"set"` trap slot (inline or overflow).
     pub proxy_set_shapes: [u32; 4],
     pub proxy_set_slots: [u32; 4],
@@ -1213,7 +1214,6 @@ pub struct VmState {
     /// Low end of the entered thread's native stack, and how much of it to keep free (0 if unknown).
     pub native_low: usize, pub native_reserve: usize,
     pub str_append_tips: [StrAppendTip; 12],
-    #[cfg(feature = "host-async-context")]
     pub async_context_flags: u32, // Bit 0: async context active; bit 31: PROMISE_HOOK_FLAG.
     #[cfg(feature = "ssa-abi")]
     pub aot_edit_rows: *const AotEditRow,

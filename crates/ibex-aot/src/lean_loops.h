@@ -164,3 +164,150 @@ LN_IN void ln_item_last(uint8_t *cage, uint32_t o, uint8_t *p, uint32_t n) {
 /* A copy of a loop waits longer each time that it gives up at once, `far` being the rounds that it has done. */
 typedef struct { uint32_t wait, last; } LTry;
 LN_LEAF_STORE void ln_gave_up(LTry *t, uint32_t far) { t->last = LN_STRESS || far >= 4u ? 0 : t->last >= 512u ? 1024u : t->last * 2u + 1u; t->wait = t->last; }
+
+extern int ibex_try_resolve_child_fast(VmState *vm, uint8_t *cage, uint32_t p_off, uint64_t val);
+extern int ibex_try_adopt_promise_fast(VmState *vm, uint8_t *cage, uint32_t inner, uint32_t child);
+LN_NI uint32_t ln_call_any(LRoot *top, uint32_t cv, uint32_t tv, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t argc);
+LN_NI uint32_t ln_direct(LRoot *top, uint32_t cv, uint32_t tv, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t argc);
+LN_NI uint32_t ln_resolve_direct(LRoot *top, uint32_t cv, uint32_t tv, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t argc) {
+    LN_VM;
+    uint32_t p_off = LF(cv + OFF_NF_BOUND_CAP);
+    uint64_t w[1] = { argc != 0 ? UNP(a0) : ETAG_UNDEFINED }, r;
+    if (LIKELY(p_off != 0u) && LIKELY(ibex_try_bound_promise_resolve_fast(vm, cage, p_off, w, argc, &r) == 2)) {
+        vm->record_box_floor = 0; return SV_UNDEFINED;
+    }
+    return ln_call_any(top, cv, tv, a0, a1, a2, argc);
+}
+LN_NI uint32_t ln_promise_resolve(LRoot *top, uint32_t cv, uint32_t tv, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t argc) {
+    LN_VM;
+    if (LIKELY(ln_is_native(cage, tv, BID_PROMISE_CTOR)) && LIKELY(vm->promise_clean_epoch == vm->proto_epoch)
+        && LIKELY(vm->async_context_flags == 0u) && LIKELY(argc <= 1u)) {
+        uint32_t v = argc == 0 ? SV_UNDEFINED : a0;
+        if (TAG(v) != 0) {
+            uint32_t p = ln_bump(vm, 24u);
+            if (LIKELY(p != 0)) {
+                vm->record_box_floor = 0;
+                LH(p) = CELL_PROMISE | (1u << 16);
+                LW(p + 8u) = vm->promise_proto | ((uint64_t)v << 32);
+                LW(p + 16u) = 0;
+                return p;
+            }
+        } else if ((uint8_t)LH(v) == CELL_PROMISE && LF(v + 8u) == vm->promise_proto && LF(v + 20u) == 0) {
+            return v;
+        }
+    }
+    return ln_direct(top, cv, tv, a0, a1, a2, argc);
+}
+/* Drain staged C microtasks directly inside the compact unit without leaving LN_REGS or re-entering Rust per job. */
+LN_NI int32_t ln_drain_loop(CallFrame *base_fp, uint64_t *base_regs, const uint32_t *rust_mt_len, const uint8_t *pause_flag, const uint8_t *ovf_flag) {
+    LN_VM;
+    if (UNLIKELY(vm->lean_base == NULL || vm->lean_owner != &ln_unit || ln_owner_mod == UINT32_MAX
+        || vm->cur_module_id != ln_owner_mod || vm->async_context_flags != 0u)) return 1;
+    uint32_t *sp = vm->lean_sp, *base = sp + 1, start_mod = ln_owner_mod, left = 2048u;
+    if (LN_STACK_FULL((LRoot *)base)) return 1;
+    base_fp->saved_ip = NULL;
+    base_fp->saved_regs = NULL;
+    base_fp->saved_ics = NULL;
+    base_fp->regs = base_regs;
+    base_fp->this_val = ETAG_UNDEFINED;
+    base_fp->num_regs = 0;
+    base_fp->dst_reg = 0;
+    base_fp->call_len = 0;
+    *sp = LN_MARK((uint32_t)(base_fp - vm->frames_base), 1u);
+    vm->fp = base_fp;
+    vm->entry_fp = base_fp;
+    while (vm->c_microtasks_head < vm->c_microtasks_len && left != 0u) {
+        if (UNLIKELY(*rust_mt_len != 0u || *pause_flag != 0u || *ovf_flag != 0u || vm->async_context_flags != 0u
+            || vm->cur_module_id != start_mod || vm->lean_owner != &ln_unit || ln_owner_mod != start_mod)) return 1;
+        if (UNLIKELY(vm->fuel_budget_left == 0u)) break;
+        if (UNLIKELY(vm->c_microtasks_head > 0u && vm->c_microtasks_len >= vm->c_microtasks_cap - 16u)) {
+            uint32_t h0 = vm->c_microtasks_head, rem = vm->c_microtasks_len - h0;
+            memmove(&vm->c_microtasks[0], &vm->c_microtasks[h0], (size_t)rem * sizeof(CMicrotaskJob));
+            for (uint32_t i = rem; i < vm->c_microtasks_len; i++) vm->c_microtasks[i] = (CMicrotaskJob){ ETAG_UNDEFINED, ETAG_UNDEFINED, 0u, 0u };
+            vm->c_microtasks_len = rem; vm->c_microtasks_head = 0u;
+        }
+        uint32_t h0 = vm->c_microtasks_head;
+        CMicrotaskJob job = vm->c_microtasks[h0];
+        if (job.child != 0u) {
+            if (job.callback == ETAG_UNDEFINED) {
+                vm->c_microtasks[h0] = (CMicrotaskJob){ ETAG_UNDEFINED, ETAG_UNDEFINED, 0u, 0u };
+                if (h0 + 1u == vm->c_microtasks_len) { vm->c_microtasks_head = 0u; vm->c_microtasks_len = 0u; }
+                else vm->c_microtasks_head = h0 + 1u;
+                if (LIKELY(ibex_try_resolve_child_fast(vm, cage, job.child, job.arg))) {
+                    vm->fuel_spent++; vm->record_box_floor = 0; left--; continue;
+                }
+                if (vm->c_microtasks_len == 0u) { vm->c_microtasks[0] = job; vm->c_microtasks_len = 1u; }
+                else { vm->c_microtasks_head = h0; vm->c_microtasks[h0] = job; }
+                return 1;
+            }
+            if ((job.callback & PTAG_MASK) == PTAG_OBJECT && (uint8_t)LH((uint32_t)job.callback) == CELL_PROMISE) {
+                if (!ibex_adopts_directly(vm, job.callback)) return 1;
+                vm->c_microtasks[h0] = (CMicrotaskJob){ ETAG_UNDEFINED, ETAG_UNDEFINED, 0u, 0u };
+                if (h0 + 1u == vm->c_microtasks_len) { vm->c_microtasks_head = 0u; vm->c_microtasks_len = 0u; }
+                else vm->c_microtasks_head = h0 + 1u;
+                if (LIKELY(ibex_try_adopt_promise_fast(vm, cage, (uint32_t)job.callback, job.child))) {
+                    vm->fuel_spent++; vm->record_box_floor = 0; left--; continue;
+                }
+                if (vm->c_microtasks_len == 0u) { vm->c_microtasks[0] = job; vm->c_microtasks_len = 1u; }
+                else { vm->c_microtasks_head = h0; vm->c_microtasks[h0] = job; }
+                return 1;
+            }
+        }
+        if (LIKELY((job.callback & PTAG_MASK) == PTAG_OBJECT)) {
+            uint32_t cb = (uint32_t)job.callback;
+            uint64_t h = LH(cb);
+            uint32_t cfid = (uint32_t)(h >> 32);
+            if (LIKELY((uint8_t)h == CELL_CLOSURE) && LIKELY(LF(cb + OFF_CL_MOD_ID) == start_mod)
+                && LIKELY(cfid < LN_FUNCS) && LIKELY(cfid < vm->num_funcs)) {
+                const LEntry *f = &ln_tab[cfid];
+                uint32_t a0 = SV_UNDEFINED;
+                if (LIKELY(f->fn != NULL) && LIKELY(!(f->flags & FUNC_FLAG_CLASS_CTOR))
+                    && LIKELY(f->params <= 4u) && LIKELY(f->rest == 0)
+                    && LIKELY(vm->funcs[cfid].aot_fn != NULL) && LIKELY(vm->funcs[cfid].code != NULL)
+                    && (job.pad != 0u || f->params == 0u || LIKELY(try_pack_sv_fast(vm, cage, job.arg, &a0)))) {
+                    vm->c_microtasks[h0] = (CMicrotaskJob){ ETAG_UNDEFINED, ETAG_UNDEFINED, 0u, 0u };
+                    if (h0 + 1u == vm->c_microtasks_len) { vm->c_microtasks_head = 0u; vm->c_microtasks_len = 0u; }
+                    else vm->c_microtasks_head = h0 + 1u;
+                    base_fp->closure = job.callback;
+                    base_fp->fn_id = cfid;
+                    base_fp->argc = job.pad ? 0u : 1u;
+                    base_fp->mod_id = start_mod;
+                    vm->cur_ip = vm->funcs[cfid].code;
+                    vm->status = DISPATCH_OK;
+                    vm->record_box_floor = 0;
+                    vm->fuel_spent++;
+                    vm->fuel_budget_left++;
+                    if (job.child != 0u) vm->c_microtasks[CURRENT_JOB].child = job.child;
+                    uint32_t r = f->fn((LRoot *)base, cb, SV_UNDEFINED, a0, SV_UNDEFINED, SV_UNDEFINED, SV_UNDEFINED);
+                    vm->lean_sp = sp;
+                    vm->fp = base_fp;
+                    left--;
+                    if (UNLIKELY(r == SV_EMPTY)) return -vm->status;
+                    if (job.child != 0u) {
+                        CMicrotaskJob *cur = &vm->c_microtasks[CURRENT_JOB];
+                        uint64_t rv = UNP(r);
+                        if (LIKELY(ibex_try_resolve_child_fast(vm, cage, cur->child, rv))) {
+                            cur->child = 0u; vm->record_box_floor = 0;
+                        } else { vm->return_val = rv; return 2; }
+                    }
+                    continue;
+                }
+            }
+        }
+        return 1;
+    }
+    return 0;
+}
+static int32_t ln_drain(VmState *vm, CallFrame *base_fp, uint64_t *base_regs, const uint32_t *rust_mt_len, const uint8_t *pause_flag, const uint8_t *ovf_flag) {
+#ifdef LN_REGS
+    uint64_t a, b;
+    __asm__ volatile("mov %0, x28\n\tmov %1, x27\n\tmov x28, %2\n\tmov x27, %3"
+        : "=&r"(a), "=&r"(b) : "r"(vm), "r"(vm->cage_base) : "memory");
+    int32_t rc = ln_drain_loop(base_fp, base_regs, rust_mt_len, pause_flag, ovf_flag);
+    __asm__ volatile("mov x28, %0\n\tmov x27, %1" : : "r"(a), "r"(b) : "memory");
+    return rc;
+#else
+    ln_state = vm;
+    return ln_drain_loop(base_fp, base_regs, rust_mt_len, pause_flag, ovf_flag);
+#endif
+}

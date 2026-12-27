@@ -1372,3 +1372,45 @@ print(testExactFillAndSwap());
 "#);
     super::in_op::check_parity("compact_str_append_exact_fill_and_tips", &src);
 }
+
+#[test]
+fn aot_compact_calls_async_gen_drain_split_and_promise_resolve_ubsan() {
+    let src = large(r#"
+async function* gen(items) {
+    for (let i = 0; i < items.length; i++) {
+        await Promise.resolve();
+        yield items[i];
+    }
+}
+async function* parse(stream) {
+    for await (const chunk of stream) {
+        const parts = chunk.split(",");
+        for (let i = 0; i < parts.length; i++) yield parts[i];
+    }
+}
+async function worker(id) {
+    let acc = "";
+    const p = Promise.resolve(id + 0.5);
+    if (Promise.resolve(p) !== p) throw new Error("identity");
+    const v = await p;
+    for await (const tok of parse(gen(["a,b", "c,d", "e,f"]))) acc += tok;
+    if (id === 3) throw new Error("boom" + id);
+    return acc + ":" + v;
+}
+async function run() {
+    const out = [];
+    const tasks = [];
+    for (let i = 0; i < 20; i++) {
+        tasks.push(worker(i).catch(e => "ERR:" + e.message));
+    }
+    const res = await Promise.all(tasks);
+    out.push(res[0], res[3], res[19], "x||y||z".split("||").join("+"));
+    print(out.join("|"));
+}
+run();
+"#);
+    let c = ibex_aot::emit_c_module(&compile_js(&src)).unwrap();
+    assert!(c.contains("ln_drain_loop("), "expected ln_drain_loop in generated C");
+    assert!(c.contains("lq_split("), "expected lq_split in generated C");
+    super::in_op::check_parity("compact_async_gen_drain_split", &src);
+}
