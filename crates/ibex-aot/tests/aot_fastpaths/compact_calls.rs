@@ -1,9 +1,106 @@
 use super::*;
 
+fn padded(src: &str) -> String {
+    (0..320).map(|i| format!("function pad{i}(a) {{ return a + {i}; }}\n")).collect::<String>() + src
+}
+
 pub(super) fn large(src: &str) -> String {
     // Builtins get their quick forms once a collection has moved them.
     let settle = "{ let moved; for (let i = 0; i < 4e5; i++) moved = { i }; }\n";
-    (0..320).map(|i| format!("function pad{i}(a) {{ return a + {i}; }}\n")).collect::<String>() + settle + src
+    padded(settle) + src
+}
+
+/// @ref LLP 0004#enumerable-record-comparisons — an exact enclosing layout does not rule out inner getters.
+#[test]
+fn aot_compact_calls_compare_enumerable_fields_ubsan() {
+    let mut src = large(include_str!("../fixtures/record_diff.js"));
+    src.push_str(r#"
+function wrap(value) { return {id: 1, data: value, weight: 2}; }
+function diff(xs, ys, acc) {
+    for (let i = 0; i < xs.length; i++) {
+        const x = xs[i], y = ys[i];
+        if (x.id !== y.id) continue;
+        const a = Object.keys(x.data), b = Object.keys(y.data);
+        for (let j = 0; j < b.length; j++) {
+            const k = b[j];
+            if (k !== "omit" && x.data[k] !== y.data[k]) acc++;
+        }
+        for (let j = 0; j < a.length; j++) {
+            const k = a[j];
+            if (k !== "omit" && !(k in y.data)) acc++;
+        }
+        acc += x.weight - y.weight;
+    }
+    return acc;
+}
+const xs = [], ys = [];
+for (let i = 0; i < 80; i++) {
+    xs.push(wrap({a:i,b:-0,c:NaN,omit:0}));
+    ys.push(wrap({a:i%3,b:0,c:NaN,omit:1}));
+}
+xs.push(wrap(getter),wrap(skipped),wrap({x:1}),wrap({z:1}));
+ys.push(wrap(getter),wrap(skipped),wrap(observed),wrap({}));
+for (const start of [0, -21, 268435450, 0.5, 9007199254740992]) print(diff(xs, ys, start));
+const failure = {get x() {throw 123;}};
+try { diff([wrap(failure)], [wrap(failure)], 2); } catch (e) { print(e, reads, traps); }
+"#);
+    let c = ibex_aot::emit_c_module(&compile_js(&src)).unwrap();
+    assert!(c.contains(" = lq_differences(plans, ln_slot("));
+    let changed = src.replace("!(k in y.data)", "!(k in x.data)");
+    assert!(!ibex_aot::emit_c_module(&compile_js(&changed)).unwrap().contains(" = lq_differences(plans, ln_slot("));
+    super::in_op::check_parity("compact_enumerable_fields", &src);
+}
+
+/// @ref LLP 0024#2414-planned-offsets — a guarded call can leave a checked slot live until a coercion.
+#[test]
+fn aot_compact_calls_recheck_fields_after_coercion_ubsan() {
+    let src = large(r#"
+function read(record, suffix) {
+    let result = "";
+    for (let i = 0; i < 4; i++) {
+        const a = record.one, b = record.two, c = record.three;
+        if (a === "!") continue;
+        result += String(a) + b + c + suffix;
+    }
+    return result;
+}
+function make() { return {one: "a", two: "b", three: "c"}; }
+for (let i = 0; i < 30; i++) read(make(), "d");
+const r = make();
+let gets = 0;
+const change = {toString() {
+    Object.defineProperty(r, "one", {get() { gets++; return "x"; }, configurable: true});
+    return "d";
+}};
+print(read(r, change), gets);
+"#);
+    let c = ibex_aot::emit_c_module(&compile_js(&src)).unwrap();
+    assert!(c.contains("BID_STRING_CTOR) && !LF(") && c.contains("&& LIKELY(LN_EXACT_HIT("));
+    super::in_op::check_parity("compact_coercion", &src);
+}
+
+/// @ref LLP 0024#242-property-access — a slow global read can move the caller, a capture and its arguments.
+#[test]
+fn aot_compact_calls_settle_young_globals_ubsan() {
+    let src = padded(r#"
+function outer(owner) {
+    const saved={x:owner};
+    function inner(arg) {
+        let last, total=0;
+        const held=[arg,owner,saved];
+        for (let i=0; i<9000; i++) {
+            last=Math;
+            total+=last.max(i&7,3);
+        }
+        return [held[0]===arg,held[1]===owner,held[2]===saved,owner===saved.x,
+                last===Math, arg.v+saved.x.v+total];
+    }
+    return [inner({v:3}),owner.v,saved.x.v];
+}
+print(JSON.stringify(outer({v:5})));
+"#);
+    assert!(ibex_aot::emit_c_module(&compile_js(&src)).unwrap().contains(" = ln_gget(S"));
+    super::in_op::check_parity("compact_young_globals", &src);
 }
 
 /// @ref LLP 0024#24-compact-calling-convention-2026-12-22 — a large program without many loops keeps its
@@ -40,6 +137,27 @@ print(out.join("|"));
 "##);
     assert!(ibex_aot::emit_c_module(&compile_js(&src)).unwrap().contains("_lean_"));
     super::in_op::check_parity("compact_calls", &src);
+}
+
+/// @ref LLP 0024#2414-planned-offsets — a pair of names in another order does not veto
+/// the five-field plan. A receiver can still have other slots, inherited values or a getter.
+#[test]
+fn aot_compact_calls_partial_layouts_ubsan() {
+    let src = large(r#"
+function read(o) { return [o.a, o.b, o.c, o.d, o.e]; }
+const full = { a: 1, b: 2, c: 3, d: 4, e: 5 };
+const pair = { b: 20, a: 10 };
+const reversed = Object.create(full);
+for (const k of ["e", "d", "c", "b", "a"]) reversed[k] = k;
+const inherited = Object.create(pair);
+Object.defineProperty(inherited, "c", { get() { this.d = (this.d || 0) + 1; return 30; } });
+for (let i = 0; i < 6; i++) {
+    for (const o of [full, reversed, pair, inherited]) print(read(o).join(":"));
+}
+"#);
+    let c = ibex_aot::emit_c_module(&compile_js(&src)).unwrap();
+    assert!(c.contains("v = ln_part_read("));
+    super::in_op::check_parity("compact_partial_layouts", &src);
 }
 
 /// @ref LLP 0024#242-property-access — a dictionary gives its slots to other fields under one
@@ -95,6 +213,131 @@ const objects = [1, 3, 63, 64, 65, 66, 130, 200].map(n => deep({ x: n, m() { ret
 for (let i = 0; i < 5; i++) for (const o of objects) sum += a(o) + b(o) + c(o) + d(o) + (e(o) === f(o) ? 1 : 0);
 print(sum, Object.is(inc(-0), -0), Object.is(inc("-0"), -0));
 "#), "1", false);
+}
+
+/// @ref LLP 0024#246-arguments-callbacks-and-text — holes, post-callback reads and traversal charges.
+/// @ref LLP 0024#247-numbers-and-elements — sorting observes the original values and comparison order.
+#[test]
+fn aot_compact_calls_array_block_boundaries_ubsan() {
+    let src = large(r#"
+function array(n) {
+    const a=[];
+    for (let i=0;i<n;++i) a.push(i);
+    return a;
+}
+function visit(n) {
+    const a=array(n);
+    let calls=0;
+    const b=a.map((x,i,src) => {
+        ++calls;
+        if (i===1) { delete src[255]; src[256]=7; src.push(-2); }
+        return {x:x+1};
+    });
+    const c=b.filter((x,i,src) => {
+        if (i===256) { src[i]={x:81}; src[257]={x:92}; }
+        return x.x%3 || i===256;
+    });
+    const total=c.reduce((t,v)=>t+v.x,0);
+    let seen=0;
+    b.forEach((v,i)=>{seen+=v.x+i;});
+    print(n, calls, b.length, 255 in b, c.length, total, seen, b.find((x,i)=>i===255),
+          a.some(x=>x===n-1), a.every(x=>x>=0));
+}
+function sort(n) {
+    const a=array(n);
+    let calls=0, order=1;
+    a.sort((x,y)=>{
+        if (++calls===12) { a[2]=-1; a[n-1]=-2; }
+        order=(Math.imul(order,31)+x-3*y)|0;
+        return (x*29%19)-(y*29%19);
+    });
+    print(n,calls,order,a.reduce((t,x,i)=>t+x*i,0),a[1],a[n-1]);
+}
+for (const n of [256,257,511,512,513,1023,1024,1025]) { visit(n); sort(n); }
+let calls=0;
+try { array(700).filter(x=>{ if (++calls===417) throw x; return true; }); } catch (e) { print(calls,e); }
+calls=0;
+try { array(700).sort((a,b)=>{ if (++calls===417) throw a+b; return b-a; }); } catch (e) { print(calls,e); }
+"#);
+    assert!(ibex_aot::emit_c_module(&compile_js(&src)).unwrap().contains("ln_sort("));
+    super::in_op::check_parity("compact_array_boundaries", &src);
+}
+
+/// @ref LLP 0024#2414-planned-offsets — a read can only be skipped for matching inline data fields.
+/// @ref LLP 0024#247-numbers-and-elements — a one-unit ordering check keeps the coercing slow path.
+#[test]
+fn aot_compact_calls_copy_planned_fields_and_compare_units_ubsan() {
+    let src = large(r#"
+function copy(o) {
+    return {x:o.x,y:o.y,z:o.z,t:o.t,a:o.a,b:o.b,c:o.c,d:o.d,e:o.e,f:o.f};
+}
+function partial(o) {
+    const r={x:o.x,y:o.y,z:o.z,t:o.t,a:o.a,b:56,c:o.c+7,d:false,e:"tail",f:null};
+    return [r.a,r];
+}
+function make(x) {
+    return {x,y:2,z:3,t:4,a:true,b:6,c:7,d:8,e:9,f:"ok"};
+}
+const object=make({n:1}), log=[];
+for(let i=0;i<32;i++){
+    const c=copy(object);
+    c.x.n++;
+    c.z=i;
+    log.push(c.x === object.x, object.x.n, object.z, c.z, partial(object));
+}
+const p=Object.create({z:33, t:42});
+let reads=0;
+Object.defineProperty(p,"x",{get(){reads++; this.y=reads+101; return 3;}});
+log.push(copy(p), reads);
+const reversed=JSON.parse('{"t":4,"z":3,"y":2,"x":1,"a":5,"b":6,"c":7,"d":8,"e":9,"f":10}');
+log.push(copy(reversed));
+const modified=make(null);
+Object.defineProperty(modified,"y",{get(){this.z=7;return this.z+1;}});
+log.push(copy(modified));
+const throwing=make(1);
+Object.defineProperty(throwing, "t", {get(){throw "read";}});
+try { copy(throwing); } catch(e) {log.push(e);}
+try { copy(null); } catch(e) {log.push(e.name);}
+function compare(x) {
+    return [x<"0",x<="9",x>"é",x>="a","z"<x,x>="\x00"];
+}
+const values=["","1","0","00","10","é","ê","ab","\u0101","\ud800","🎯",null,111,NaN,false,{valueOf(){reads++; return "a";}}];
+for(const x of values)log.push(compare(x));
+try { compare({valueOf(){throw "ord";}}); } catch(e) {log.push(e);}
+print(JSON.stringify(log),reads);
+"#);
+    let code = ibex_aot::emit_c_module(&compile_js(&src)).unwrap();
+    assert!(code.contains(" = ln_new_prefix(vm, cage,") && code.contains(", b0, 10u);"));
+    assert!(code.contains("ln_cmp_unit(cage,"));
+    super::in_op::check_parity("compact_field_copy", &src);
+}
+
+/// @ref LLP 0024#2411-loops-over-plain-numbers — a filtered run ends before a user action or a refill.
+#[test]
+fn aot_compact_calls_skip_unequal_row_keys_ubsan() {
+    super::in_op::check_parity("compact_filtered_steps", &large(r#"
+function sum(rows, key) {
+    let total = 0;
+    for (const row of rows.values()) if (row.key === key) total += row.a + row.b;
+    return total;
+}
+function make(key, a) { return {key, a, b:2}; }
+const rows = [];
+for (let i=0; i<18000; ++i) rows.push(make("key" + (i % 7), i));
+print(sum(rows, "key0"), sum(rows, "miss"));
+const keys = ["", "a", "aa", "abcdefgh", "abcdefgh1", "abcdefgh2", "ą", "🎯", 13, null];
+const small = keys.map((k,i) => make(k,i));
+for (const k of keys) print(sum(small, k), sum(new Set(small), k), sum(new Map(small.entries()), k));
+let gets = 0;
+const changing = [make("a",0), make("b",1), make("c",2), {
+    get key() { gets++; changing.push(make("ok",4)); return "ok"; }, a:3, b:2
+}];
+print(sum(changing, "ok"), gets);
+const inherited = Object.create({key:"ok", a:5, b:2});
+print(sum([make("a",0), make("b",1), inherited, make("ok",2)], "ok"));
+try { sum([make("a",0), make("b",1), , make("ok",2)], "ok"); } catch (e) { print(e.name); }
+try { sum([make("a",0), make("b",1), {get key(){ throw "stop"; }}], "ok"); } catch (e) { print(e); }
+"#));
 }
 
 /// @ref LLP 0024#242-property-access — built-in iterators have one shape and different prototypes.
@@ -220,6 +463,40 @@ print(stored);
 "#), "200000", false);
 }
 
+/// @ref LLP 0024#241-values-and-roots — single-site locals reload before both normal and exceptional uses.
+#[test]
+fn aot_compact_calls_reload_temporary_roots_ubsan() {
+    super::in_op::check_parity_stepped("compact_temporary_roots", &large(r#"
+function change(shouldThrow) {
+    const result = { n: 9 };
+    if (shouldThrow) throw result;
+    return result;
+}
+function once(f, flag, a, b, c, d) {
+    const pair = { a, b };
+    try {
+        const x = f(flag);
+        return pair.a.value + pair.b.value + c.value + d.value + x.n;
+    } catch (x) {
+        return x.n - pair.a.value - pair.b.value - c.value - d.value;
+    }
+}
+function repeat(f, row) {
+    let total = 0;
+    for (let i = 0; i < 80; i++) {
+        const prior = row;
+        row = f(false);
+        total += prior.n;
+    }
+    return total + row.n;
+}
+for (const flag of [false, true]) {
+    print(once(change, flag, {value:1}, {value:2}, {value:4}, {value:8}));
+}
+print(repeat(change, { n: 7 }));
+"#), "200000", false);
+}
+
 /// @ref LLP 0024#242-property-access — functions share properties only when they have the same implicit ones.
 #[test]
 fn aot_compact_calls_tell_kinds_of_functions_apart_ubsan() {
@@ -274,6 +551,13 @@ fill();
 fn aot_compact_calls_avoid_short_lived_values_ubsan() {
     let src = large(r##"
 const out = [];
+function asText(value) { return String(value); }
+let conversions = 0;
+for (const value of ["", "café", "a".repeat(9000), "文", 42, true, null, Symbol("s"),
+                     { toString() { conversions++; return "custom"; } }]) {
+    const s = asText(value); out.push(s.length, s.charAt(0));
+}
+try { asText({ toString() { throw 22; } }); } catch (e) { out.push(e, conversions); }
 function count() { let s = arguments.length + ":"; for (let i = 0; i < arguments.length + 1; i++) s += arguments[i] + ","; return s; }
 function late(a, b, c, d, e) { const o = { a, e }; return arguments.length > 5 ? [arguments[5], arguments[7], arguments[-1], arguments[0.5], o.e] : arguments[2]; }
 function pick(k, ...others) { return others[k]; }
@@ -318,6 +602,7 @@ print(out.join("|"));
 "##);
     let c = ibex_aot::emit_c_module(&compile_js(&src)).unwrap();
     assert!(c.contains("ln_arg_slow(S"), "arguments still need an array");
+    assert!(c.contains("BID_STRING_CTOR) && !LF("));
     super::in_op::check_parity("compact_values", &src);
 }
 
@@ -327,6 +612,14 @@ print(out.join("|"));
 fn aot_compact_calls_keep_numbers_and_elements_ubsan() {
     let src = large(r##"
 const out = [], show = v => Object.is(v, -0) ? "-0" : typeof v + ":" + String(v);
+function bounds(m, x, y) {
+    const hi=m.max(x - 0, y), lo=m.min(x, y - 0);
+    return [hi*2, lo*2, hi, lo].map(show).join();
+}
+for(const a of [-268435456,-3,-0,0,9,268435455,268435456,2.5,NaN]) {
+    for (const b of [7,0,-0,-1,Infinity,"4"]) out.push(bounds(Math,a,b));
+}
+out.push(bounds({max:(x,y)=>x-y,min:(x,y)=>x+y},-1,2));
 function mixed(a, b) { let x = a * b, y = x - 1; for (let i = 0; i < 3; i++) { y = y / 3 + x; if (i === 1) x = y - 0.5; } return [x, y, x < y, -x, x === y, x | 0, y % 7]; }
 function kept(a) { let x = a - 0.5; try { x = x * 2; if (x > 3) throw x; x = x - 1; } catch (e) { return [e, x]; } finally { out.push(show(x)); } return [x]; }
 function late(a) { let x = a * 1.5; const get = () => x; x = x + 1; return get() + x; }
@@ -366,6 +659,7 @@ function code(s, i) { return s.charCodeAt(i); } for (const s of ["abc", wide, "x
 print(out.join("|"));
 "##);
     let c = ibex_aot::emit_c_module(&compile_js(&src)).unwrap();
+    assert!(c.contains("native && SMI2("));
     assert!(c.contains("ln_number_at(vm, r0") && c.contains("ln_literal(vm, "), "numbers and literals still need their slots");
     super::in_op::check_parity("compact_numbers", &src);
 }
@@ -781,4 +1075,300 @@ out.push(edge.map(v => (v & 0x80000) + ":" + (v & 0x3fffffff)).join(","));
 print(out.join("\n"));
 "##);
     super::in_op::check_parity("compact_fast_helpers", &src);
+}
+
+/// @ref LLP 0004#filtered-property-copies — `for (const k of Object.keys(src))` fast copy and
+/// compact string concatenation across empty, inline, slice, and external strings.
+#[test]
+fn aot_compact_calls_keys_copy_and_concat_ubsan() {
+    let src = large(r#"
+function cloneProps(config) {
+    const props = {};
+    let key = null;
+    if (config != null) {
+        for (const k of Object.keys(config)) {
+            if (k === "key") key = config[k];
+            else props[k] = config[k];
+        }
+    }
+    return [key, props];
+}
+function cloneAll(config) {
+    const props = {};
+    for (const k of Object.keys(config)) props[k] = config[k];
+    return props;
+}
+const out = [];
+for (let i = 0; i < 8; i++) {
+    const a = { key: "k" + i, cls: "btn", count: i };
+    const [k, p] = cloneProps(a);
+    out.push(k, p.cls, p.count, "key" in p);
+    const b = { cls: "card", active: i % 2 === 0 };
+    const [k2, p2] = cloneProps(b);
+    out.push(k2, p2.cls, p2.active);
+    const all = cloneAll({ a: i, b: i + 1, c: i + 2 });
+    out.push(all.a, all.b, all.c);
+}
+// Private mutable boxed double must not alias after extraction or copy.
+const numSrc = { key: 1.5, x: 2.5, y: 3 };
+const [nk, np] = cloneProps(numSrc);
+numSrc.key = 9.5; numSrc.x = 8.5;
+out.push(nk, np.x, numSrc.key, numSrc.x);
+// >4 own keys, getters, and prototype setters fall back cleanly.
+out.push(cloneProps({ a: 1, b: 2, c: 3, d: 4, e: 5, key: "big" })[0]);
+let getCalls = 0;
+const withGetter = { a: 1 };
+Object.defineProperty(withGetter, "key", { enumerable: true, get() { getCalls++; return "g"; } });
+out.push(cloneProps(withGetter)[0], getCalls);
+// String concatenation: empty, 65..256B inline, external + external, slice, self-concat, two-byte.
+let ext = "a".repeat(300);
+for (let i = 0; i < 6; i++) ext += "b".repeat(40);
+const ext2 = "c".repeat(310) + "d";
+const sl = ext2.slice(5, 280);
+out.push(("" + ext).length, (ext + "").length, (ext + ext2).length, (ext + sl).length);
+out.push((ext + ext).length, ("x".repeat(70) + "y".repeat(20)).length, ("p".repeat(120) + "q".repeat(120)).length);
+out.push(("é" + "a".repeat(300)).length, ("a".repeat(300) + "é").length);
+print(out.join(","));
+"#);
+    let c = ibex_aot::emit_c_module(&compile_js(&src)).unwrap();
+    assert!(c.contains("lq_keys_copy("), "expected lq_keys_copy in generated C");
+    super::in_op::check_parity("compact_keys_copy_concat", &src);
+}
+
+/// @ref LLP 0024#246-arguments-callbacks-and-text — multi-part string append chains preserve
+/// coercion order, getter side effects, two-byte strings, and 2-way by-val property lookups.
+#[test]
+fn aot_compact_calls_string_chain_and_byval_ubsan() {
+    let src = large(r#"
+function render(nodes) {
+    let out = "";
+    for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        if (typeof n === "string") { out += n; continue; }
+        out += "<" + n.tag;
+        out += " " + n.attr + '="' + n.val + '"';
+        out += ">" + render(n.children) + "</" + n.tag + ">";
+    }
+    return out;
+}
+function fmt(a, b, c, d) { return `${a}:${b}/${c}-${d}`; }
+function addMixed(acc, x, y) { return acc + (x + y); }
+const leaf = { tag: "span", attr: "id", val: "v", children: ["hello-".repeat(20)] };
+const tree = [{ tag: "div", attr: "class", val: "box", children: [leaf, leaf, leaf, leaf] }];
+const out = [render(tree).length, fmt("a", "b", "c", "d")];
+// Non-string right side must evaluate (x + y) numerically before string coercion.
+out.push(addMixed("sum=", 2, 3), addMixed(10, "a", "b"), addMixed(10, 2, 3));
+let order = "";
+const tricky = {
+    tag: "p", attr: "a", val: "b", children: [],
+    get x() { order += "g"; return "X"; }
+};
+Object.defineProperty(tricky, "tag", { get() { order += "t"; return "em"; } });
+out.push(render([tricky]), order);
+// Two-byte string inside a chain.
+out.push(render([{ tag: "b", attr: "k", val: "é", children: ["☃"] }]));
+// 2-way by-val lookups with colliding shapes and non-interned keys.
+const recs = [];
+for (let i = 0; i < 16; i++) {
+    const o = {};
+    o["k" + i] = i;
+    o["m" + (i & 3)] = i * 2;
+    recs.push(o);
+}
+let sum = 0;
+for (let r = 0; r < 6; r++) {
+    for (let i = 0; i < recs.length; i++) {
+        const k1 = ("k" + i).slice(0);
+        const k2 = ("m" + (i & 3)).slice(0);
+        sum += recs[i][k1] + recs[i][k2];
+    }
+}
+out.push(sum);
+print(out.join("|"));
+"#);
+    let c = ibex_aot::emit_c_module(&compile_js(&src)).unwrap();
+    assert!(c.contains("lq_append_chain("), "expected lq_append_chain in generated C");
+    super::in_op::check_parity("compact_string_chain_byval", &src);
+}
+
+#[test]
+fn aot_compact_calls_hoisted_views_and_loop_cmp_ubsan() {
+    let src = large(r#"
+function stepAndWrite(holder, n, hook) {
+    const a = holder.u32;
+    const b = holder.f64;
+    let total = 0;
+    for (let i = 0; i < n; i++) {
+        const v = a[i] + 1;
+        hook(i);
+        a[i] = v;
+        b[i] = v + 0.5;
+        total += b[i];
+    }
+    return total;
+}
+function cmpBoxes(boxes, lim) {
+    let hits = 0;
+    for (let i = 0; i < boxes.length; i++) {
+        const x = boxes[i];
+        if (x.lo <= lim.hi && x.hi >= lim.lo && x.lo < 0) hits++;
+        if (x.lo < x.hi && x.hi > 10.5) hits += 2;
+    }
+    return hits;
+}
+const h1 = { u32: new Uint32Array([1, 2, 3, 4, 5, 6]), f64: new Float64Array(6) };
+let calls = 0;
+const s1 = stepAndWrite(h1, 6, () => { calls++; });
+// Non-TypedArray fallback & out-of-bounds store after call.
+const h2 = { u32: [10, 20, 30], f64: [0, 0, 0] };
+const s2 = stepAndWrite(h2, 3, () => { calls++; });
+// Detached ArrayBuffer mid-loop must bail cleanly.
+const ab = new ArrayBuffer(16);
+const h3 = { u32: new Uint32Array(ab), f64: new Float64Array(4) };
+h3.u32.set([5, 6, 7, 8]);
+const s3 = stepAndWrite(h3, 4, (i) => { if (i === 1 && typeof ab.transfer === "function") ab.transfer(); });
+const boxes = [
+    { lo: -3.5, hi: 12.25 },
+    { lo: 0, hi: 20.5 },
+    { lo: -0, hi: NaN },
+    { lo: -Infinity, hi: Infinity },
+    { lo: -1, hi: 5.5 },
+];
+const hits = cmpBoxes(boxes, { lo: -10.5, hi: 15 }) + cmpBoxes(boxes, { lo: 0, hi: 10.5 });
+print([s1, h1.u32[5], s2, s3, calls, hits].join("|"));
+"#);
+    let c = ibex_aot::emit_c_module(&compile_js(&src)).unwrap();
+    assert!(c.contains("LN_ASK_VIEW("), "expected LN_ASK_VIEW in generated C");
+    assert!(c.contains("ln_cmp_num("), "expected ln_cmp_num in generated C");
+    super::in_op::check_parity("compact_hoisted_views_loop_cmp", &src);
+}
+
+#[test]
+fn aot_compact_calls_inline_array_lit_ta_len_and_long_includes_ubsan() {
+    let src = large(r#"
+function makeTuple(a, b, c) { return [a, b, c]; }
+function makeHole(a, b) { return [a, , b]; }
+function taLen(x) { return x.length; }
+const u8 = new Uint8Array(300);
+const ab = new ArrayBuffer(12);
+const u32 = new Uint32Array(ab);
+const longStr = "abc".repeat(200) + "NEEDLE" + "xyz".repeat(200);
+const h = makeHole("x", "y");
+const out = [
+    makeTuple(1, 2.5, "x").join(":"),
+    String(h[1]) + ":" + (1 in h) + ":" + h.length,
+    taLen(u8),
+    taLen(u32),
+    longStr.includes("NEEDLE"),
+    longStr.includes("MISSING"),
+    longStr.indexOf("NEEDLE"),
+    longStr.indexOf("MISSING"),
+];
+if (typeof ab.transfer === "function") { ab.transfer(); out.push(taLen(u32)); }
+print(out.join("|"));
+"#);
+    let c = ibex_aot::emit_c_module(&compile_js(&src)).unwrap();
+    assert!(c.contains("ln_new_array4("), "expected ln_new_array4 in generated C");
+    assert!(c.contains("ln_extend_lit("), "expected ln_extend_lit in generated C");
+    super::in_op::check_parity("compact_inline_array_ta_len_includes", &src);
+}
+
+#[test]
+fn aot_compact_calls_typeof_fast_and_loop_push_after_call_ubsan() {
+    let src = large(r#"
+function kind(x) { return typeof x; }
+function collectInto(out, n, f) {
+    for (let i = 0; i < n; i++) out.push(f(i));
+    return out;
+}
+const types = [{}, [], "hi", 1, 1.5, null, undefined, true, Symbol("s"), () => 1, Function.prototype].map(kind);
+const a = collectInto([], 6, (i) => i < 2 ? collectInto([], i + 1, (j) => j * 2).join(",") : String(i));
+let custom = 0;
+const b = [];
+collectInto(b, 4, (i) => {
+    if (i === 1) b.push = function(v) { custom++; return Array.prototype.push.call(this, v); };
+    return i + 10;
+});
+print([types.join(","), a.join(";"), b.join(","), custom].join("|"));
+"#);
+    let c = ibex_aot::emit_c_module(&compile_js(&src)).unwrap();
+    assert!(c.contains("ln_typeof_fast("), "expected ln_typeof_fast in generated C");
+    assert!(c.contains("LN_LOOK_PUSH("), "expected LN_LOOK_PUSH in generated C");
+    super::in_op::check_parity("compact_typeof_fast_and_loop_push", &src);
+}
+
+#[test]
+fn aot_compact_calls_str_ctor_smi_and_cross_shape_diff_ubsan() {
+    let src = large(r#"
+function fmt(x) { return String(x); }
+function diffProps(a, b) {
+    let patches = 0;
+    const ak = Object.keys(a);
+    const bk = Object.keys(b);
+    for (let j = 0; j < bk.length; j++) {
+        const k = bk[j];
+        if (k !== "children" && a[k] !== b[k]) patches++;
+    }
+    for (let j = 0; j < ak.length; j++) {
+        const k = ak[j];
+        if (k !== "children" && !(k in b)) patches++;
+    }
+    return patches;
+}
+const empty = [];
+empty.push(1, 2);
+const strs = [0, 7, 42, -5, -99999999, 100000000, 1.5, -0, "ok", null].map(fmt);
+const pairs = [
+    [{ a: 1, b: 2, children: 0 }, { a: 1, b: 3, c: 4, children: 1 }],
+    [{ a: 1, b: undefined }, { a: 1, c: undefined }],
+    [{ a: NaN, b: 2 }, { a: NaN, c: 2 }],
+    [{ a: 1, b: 2, c: 3 }, { a: 1 }],
+    [{}, { x: 1, y: 2 }],
+    [{ a: 1 }, {}],
+];
+let sum = 0;
+for (let r = 0; r < 6; r++) for (const [x, y] of pairs) sum += diffProps(x, y);
+print([empty.join(","), strs.join(","), sum].join("|"));
+"#);
+    let c = ibex_aot::emit_c_module(&compile_js(&src)).unwrap();
+    assert!(c.contains("ln_new_array8("), "expected ln_new_array8 in generated C");
+    assert!(c.contains("ln_str_ctor("), "expected ln_str_ctor in generated C");
+    assert!(c.contains("lq_differences("), "expected lq_differences in generated C");
+    super::in_op::check_parity("compact_str_ctor_smi_and_cross_shape_diff", &src);
+}
+
+#[test]
+fn aot_compact_calls_str_append_exact_fill_and_tips_ubsan() {
+    let src = large(r#"
+function testExactFillAndSwap() {
+    let zero = "z".repeat(4000) + "!";
+    let old = "b".repeat(3000);
+    const s = old + "a".repeat(2056);
+    const over = old + "yyyyyyyy";
+    let b0 = "c".repeat(1356), a0 = "d".repeat(1356), e = "e".repeat(300), fill = "f".repeat(1096);
+    const b1 = b0 + e, a1 = a0 + e, a2 = a1 + fill, b2 = b1 + e, b3 = b1 + "yyyyyyyy";
+    const base = "x".repeat(3000), k = "k".repeat(2000), m = "m".repeat(1010);
+    let bad = 0;
+    for (let i = 0; i < 50; i++) {
+        const a = base + "y" + k + m;
+        const c = a + "11111";
+        const d = a + "22222";
+        if (!c.endsWith("11111") || !d.endsWith("22222")) bad++;
+    }
+    let acc = "x".repeat(3500);
+    for (let i = 0; i < 40; i++) acc += "k".repeat(40);
+    let mismatches = 0;
+    for (let i = 0; i < 30; i++) {
+        const c = acc + "11111";
+        const z2 = zero + "ZZZZZ";
+        const sl = acc.slice(10, 4000);
+        const sl2 = sl + "!";
+        const fork = acc + acc.slice(0, 40);
+        if (!c.endsWith("11111") || !z2.endsWith("ZZZZZ") || !sl2.endsWith("!") || fork.length !== acc.length + 40) mismatches++;
+    }
+    return [s.slice(2996, 3012), over.slice(2996, 3008), b2.slice(1650, 1670), b3.slice(1650, 1666), a2.length, bad, mismatches].join("|");
+}
+print(testExactFillAndSwap());
+"#);
+    super::in_op::check_parity("compact_str_append_exact_fill_and_tips", &src);
 }

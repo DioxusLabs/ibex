@@ -89,7 +89,8 @@ LN_NI uint32_t ln_each(LRoot *top, uint32_t bid, uint32_t arr, const uint32_t *a
         || LF(arr + OFF_ARR_PROPS) != 0 || (LH(arr) & FLAG_ARRAY_HAS_INDEX_PROPS) || (uint32_t)LH(arr) >> 16 > 2u || (folds && argc < 2u)) return SV_EMPTY;
     const LEntry *f = &ln_tab[LH(cb) >> 32];
     n = (uint32_t)(LH(arr) >> 32);
-    if (n == 0 || n > 256u || f->fn == NULL || (f->flags & FUNC_FLAG_CLASS_CTOR) || f->params > 4u || f->rest) return SV_EMPTY;
+    /* @ref LLP 0031.002#loop — compact entry excludes host polls. Leave every full fuel block to the VM. */
+    if (n == 0 || n >= 1024u || f->fn == NULL || (f->flags & FUNC_FLAG_CLASS_CTOR) || f->params > 4u || f->rest) return SV_EMPTY;
     top[0].v = arr; top[1].v = cb; top[2].v = folds || argc < 2u ? SV_UNDEFINED : args[1]; top[3].v = folds ? args[1] : SV_UNDEFINED; top[4].v = 0;
     if (fills || keeps) {
         if (!ln_species(vm) || (p = ln_bump(vm, LN_ARRAY_SIZE(LN_ARRAY_CAP(n)))) == 0) return SV_EMPTY;
@@ -160,9 +161,9 @@ LN_NI uint32_t ln_each_entry(LRoot *top, uint32_t map, uint32_t o, uint32_t cb, 
 }
 extern double ibex_slow_to_number_raw(VmState *vm, uint64_t v) IBEX_COLD;
 /* 2 is an exception. The snapshot of the array starts at `top[2]`. */
-LN_IN uint32_t ln_sort_less(VmState *vm, LRoot *top, LRoot *next, const LEntry *f, uint32_t a, uint32_t b) {
+LN_IN uint32_t ln_sort_less(VmState *vm, LRoot *top, LRoot *next, LFn cmp, uint32_t a, uint32_t b) {
     vm->fuel_budget_left++;
-    uint32_t r = f->fn(next, top[1].v, SV_UNDEFINED, top[2u + a].v, top[2u + b].v, SV_UNDEFINED, SV_UNDEFINED);
+    uint32_t r = cmp(next, top[1].v, SV_UNDEFINED, top[2u + a].v, top[2u + b].v, SV_UNDEFINED, SV_UNDEFINED);
     if (LIKELY(TAG(r) == STAG_SMI)) return r >> 31;
     if (r == SV_EMPTY) return 2;
     if (TAG(r) == STAG_IMMEDIATE) return 0;
@@ -176,7 +177,8 @@ LN_IN uint32_t ln_sort_less(VmState *vm, LRoot *top, LRoot *next, const LEntry *
  * snapshot, so values stay in root slots. SV_EMPTY without an exception means that nothing has happened. */
 LN_NI uint32_t ln_sort(LRoot *top, uint32_t arr, uint32_t cb) {
     LN_VM;
-    enum { RUN = 64, MAX = 256 };
+    /* @ref LLP 0037.000#115 — a full block owes a traversal charge before the first comparison. */
+    enum { RUN = 64, MAX = 1023 };
     if (TAG(arr) != 0 || TAG(cb) != 0 || (uint8_t)LH(cb) != CELL_CLOSURE || LF(cb + OFF_CL_MOD_ID) != vm->cur_module_id) return SV_EMPTY;
     const LEntry *f = &ln_tab[LH(cb) >> 32];
     const FuncExecMeta *meta = &vm->funcs[LH(cb) >> 32];
@@ -185,6 +187,7 @@ LN_NI uint32_t ln_sort(LRoot *top, uint32_t arr, uint32_t cb) {
     uint32_t n = (uint32_t)(h >> 32), st = (uint8_t)h == CELL_ARRAY ? LF(arr + OFF_ARR_STORAGE) : 0;
     if ((h & mask) != (CELL_ARRAY | (1u << 16)) || LF(arr + OFF_ARR_PROPS) != 0 || n < 2u || n > MAX || st == 0 || n > LF(st + OFF_SVA_LEN)
         || f->fn == NULL || (f->flags & FUNC_FLAG_CLASS_CTOR) || f->params > 4u || f->rest) return SV_EMPTY;
+    if (LN_STACK_FULL(top + 2u + n)) return SV_EMPTY;
     uint32_t budget = vm->fuel_budget_left;
     int spec = ibex_try_array_sort_specialized_fast(vm, cage, vm->fp, vm->cur_ip, meta, 1u, n, st, UNP(arr), &budget, &sorted);
     vm->fuel_budget_left = budget;
@@ -193,13 +196,15 @@ LN_NI uint32_t ln_sort(LRoot *top, uint32_t arr, uint32_t cb) {
     for (uint32_t i = 0; i < n; i++) if ((top[2u + i].v = LF(st + OFF_SVA_SLOTS + i * 4u)) == SV_EMPTY || top[2u + i].v == SV_UNDEFINED) return SV_EMPTY;
     top[0].v = arr; top[1].v = cb;
     LRoot *next = &top[2u + n];
-    uint16_t a[MAX], b[MAX], *src = a, *dst = b;
+    LFn cmp = f->fn;
+    /* Less than 4 KiB total. Nested sorts of short arrays only reserve what they use. */
+    uint16_t a[n], b[n], *src = a, *dst = b;
     for (uint32_t start = 0; start < n; start += RUN) {
         uint32_t count = n - start < RUN ? n - start : RUN, done = 1, down = 0, less;
         if (count >= 8u) {
-            if ((down = ln_sort_less(vm, top, next, f, start + 1u, start)) == 2u) return SV_EMPTY;
+            if ((down = ln_sort_less(vm, top, next, cmp, start + 1u, start)) == 2u) return SV_EMPTY;
             for (done = 2; done < count; done++) {
-                if ((less = ln_sort_less(vm, top, next, f, start + done, start + done - 1u)) == 2u) return SV_EMPTY;
+                if ((less = ln_sort_less(vm, top, next, cmp, start + done, start + done - 1u)) == 2u) return SV_EMPTY;
                 if (less != down) break;
             }
         }
@@ -209,19 +214,19 @@ LN_NI uint32_t ln_sort(LRoot *top, uint32_t arr, uint32_t cb) {
             uint32_t lo = 0, hi = i;
             while (lo < hi) {
                 uint32_t mid = (lo + hi) / 2u;
-                if ((less = ln_sort_less(vm, top, next, f, start + i, order[mid])) == 2u) return SV_EMPTY;
+                if ((less = ln_sort_less(vm, top, next, cmp, start + i, order[mid])) == 2u) return SV_EMPTY;
                 if (less) hi = mid; else lo = mid + 1u;
             }
-            memmove(order + lo + 1u, order + lo, (i - lo) * sizeof *order);
+            if (lo < i) memmove(order + lo + 1u, order + lo, (i - lo) * sizeof *order);
             order[lo] = (uint16_t)(start + i);
         }
     }
     for (uint32_t width = RUN; width < n; width *= 2u) {
         for (uint32_t left = 0; left < n; left += width * 2u) {
             uint32_t mid = left + width < n ? left + width : n, right = mid + width < n ? mid + width : n, i = left, j = mid, k = left, less = 0;
-            if (mid < right && (less = ln_sort_less(vm, top, next, f, src[mid], src[mid - 1u])) == 2u) return SV_EMPTY;
+            if (mid < right && (less = ln_sort_less(vm, top, next, cmp, src[mid], src[mid - 1u])) == 2u) return SV_EMPTY;
             while (less && i < mid && j < right) {
-                uint32_t take = ln_sort_less(vm, top, next, f, src[j], src[i]);
+                uint32_t take = ln_sort_less(vm, top, next, cmp, src[j], src[i]);
                 if (take == 2u) return SV_EMPTY;
                 dst[k++] = take ? src[j++] : src[i++];
             }
@@ -231,11 +236,15 @@ LN_NI uint32_t ln_sort(LRoot *top, uint32_t arr, uint32_t cb) {
         uint16_t *swap = src; src = dst; dst = swap;
     }
     arr = top[0].v; h = LH(arr); st = LF(arr + OFF_ARR_STORAGE);
-    int plain = (h & mask) == (CELL_ARRAY | (1u << 16)) && LF(arr + OFF_ARR_PROPS) == 0 && st != 0 && h >> 32 >= n && LF(st + OFF_SVA_LEN) >= n;
-    for (uint32_t i = 0; i < n; i++) {
-        uint32_t v = top[2u + src[i]].v;
-        if (plain) { LF(st + OFF_SVA_SLOTS + i * 4u) = v; ln_wb(vm, st, LH(st), v); }
-        else if (ln_pbv(next, top[0].v, SMI(i), v) == SV_EMPTY) return SV_EMPTY;
+    if ((h & mask) == (CELL_ARRAY | (1u << 16)) && LF(arr + OFF_ARR_PROPS) == 0 && st != 0 && h >> 32 >= n && LF(st + OFF_SVA_LEN) >= n) {
+        uint64_t sh = LH(st);
+        for (uint32_t i = 0; i < n; i++) {
+            uint32_t v = top[2u + src[i]].v;
+            LF(st + OFF_SVA_SLOTS + i * 4u) = v; ln_wb(vm, st, sh, v);
+            sh = LH(st);
+        }
+    } else {
+        for (uint32_t i = 0; i < n; i++) if (ln_pbv(next, top[0].v, SMI(i), top[2u + src[i]].v) == SV_EMPTY) return SV_EMPTY;
     }
     return top[0].v;
 }
@@ -552,10 +561,12 @@ LN_BUILTIN(ln_call_rest) {
         top += n; list = SMI(n);
     } else {
         if (UNLIKELY((p = ln_bump(vm, LN_ARRAY_SIZE(4u))) == 0)) return ln_call_any(top, cv, tv, a0, a1, a2, argc);
-        list = ln_make_array(vm, p, NULL, 0, 4u);
-        for (uint32_t i = 0; i < 3u; i++) LF(p + OFF_SVA_SLOTS + i * 4u) = i < n ? e[i] : SV_EMPTY;
-        LF(p + OFF_SVA_LEN) = n;
-        LH(list) = CELL_ARRAY | (1u << 16) | ((uint64_t)n << 32);
+        LH(p) = CELL_SV_ARRAY | (UINT64_C(4) << 32); LW(p + 8u) = n;
+        LF(p + OFF_SVA_SLOTS) = n > 0 ? e[0] : SV_EMPTY;
+        LF(p + OFF_SVA_SLOTS + 4u) = n > 1u ? e[1] : SV_EMPTY;
+        LF(p + OFF_SVA_SLOTS + 8u) = n > 2u ? e[2] : SV_EMPTY;
+        LF(p + OFF_SVA_SLOTS + 12u) = SV_EMPTY;
+        list = ln_array_cell(vm, p + 32u, p, n, 1u);
     }
     return f->fn(top, cv, tv, at == 0 ? list : a0, at == 1u ? list : a1, at == 2u ? list : a2, at == 3u ? list : SV_UNDEFINED);
 }
@@ -958,8 +969,24 @@ LN_NI uint32_t ln_listed(LRoot *top, uint32_t list) {
  * flush: the shape of the result and the slots, as `ibex_aot_copy_layout` tells them, and how many names it visits.
  * A layout that has no plan after four visits gets none. */
 typedef struct { uint64_t key; uint32_t age, shape, slots; uint16_t names, tries; } LPlan;
-typedef struct { uint64_t site; const uint32_t *excluded; uint32_t count; LPlan plan[64]; } LCopy;
-LN_IN LPlan *ln_plan(LCopy *c, uint64_t key) { return &c->plan[(key >> 32) & 63u]; }
+typedef struct { uint64_t site; const uint32_t *excluded; uint32_t count; LPlan plan[128]; } LCopy;
+LN_IN LPlan *ln_plan(LCopy *c, uint64_t key) {
+    LPlan *p = &c->plan[((key >> 32) & 31u) * 4u];
+    if (LIKELY(p->key == key)) return p;
+    if (LIKELY(p[1].key == key)) return p + 1;
+    if (p[2].key == key) return p + 2;
+    return p[3].key == key ? p + 3 : p;
+}
+LN_IN LPlan *ln_plan_slot(LCopy *c, uint64_t key, uint32_t age) {
+    LPlan *p = &c->plan[((key >> 32) & 31u) * 4u], *pick = NULL;
+    for (uint32_t i = 0; i < 4u; i++) {
+        if (p[i].key == key) return p + i;
+        if (!pick && (p[i].age != age || p[i].key == 0)) pick = p + i;
+    }
+    if (pick) return pick;
+    for (uint32_t i = 0; i < 4u; i++) if (p[i].names == 0) return p + i;
+    return p + 3;
+}
 LN_LEAF_STORE int lq_copy(LCopy *c, uint32_t from, uint32_t to, uint32_t method) {
     LN_VM;
     if (UNLIKELY(TAG(from) != 0)) return 0;
@@ -986,7 +1013,7 @@ LN_NI int ln_copy(LCopy *c, uint32_t from, uint32_t to, uint32_t method) {
     if (TAG(from) != 0 || (uint8_t)LH(from) != CELL_OBJECT || vm->for_in_clean_epoch != vm->proto_epoch || vm->object_proto == 0 || LF(vm->object_proto + OFF_OBJ_PROTO) != 0) return 0;
     uint64_t h = LH(from) & LMASK;
     const ForInCacheEntry *keys = &vm->for_in_cache[(h >> 32) & 255u];
-    LPlan *p = ln_plan(c, h);
+    LPlan *p = ln_plan_slot(c, h, ln_age);
     if (p->key != h || p->age != ln_age) *p = (LPlan){ .key = h, .age = ln_age };
     if (p->names != 0 || p->tries == 4u || keys->shape_id != h >> 32 || keys->count - 1u >= 16u) return 0;
     uint64_t plan = ibex_aot_copy_layout(vm, c->site, (uint32_t)(h >> 32), (uint32_t)(LH(vm->object_proto) >> 32), c->excluded, c->count);
@@ -996,6 +1023,73 @@ LN_NI int ln_copy(LCopy *c, uint32_t from, uint32_t to, uint32_t method) {
     for (uint32_t j = 0, s = p->slots >> 8; j < (p->slots & 255u); j++, s >>= 4) if ((s & 15u) >= (uint32_t)h >> 16) return 0;
     p->names = (uint16_t)keys->count;
     return lq_copy(c, from, to, method);
+}
+/* @ref LLP 0004#filtered-property-copies — `for (const k of Object.keys(from))` copying own enumerable fields into a
+ * fresh nursery literal, optionally extracting one excluded key into `*extracted`. High byte of `p->slots` caches the
+ * extracted key's inline slot (255 when absent). */
+LN_LEAF_STORE int lq_keys_copy(LCopy *c, uint32_t from, uint32_t to, uint32_t *extracted) {
+    LN_VM;
+    if (UNLIKELY((LN_STRESS && vm->gc_stress) || TAG(from) != 0 || from == to)) return 0;
+    if (UNLIKELY((LH(from) & ~(uint64_t)FLAG_REMEMBERED) == ((uint64_t)vm->empty_shape_id << 32 | 4u << 16 | CELL_OBJECT))) return 1;
+    uint64_t h = LH(from) & LMASK;
+    const LPlan *p = ln_plan(c, h);
+    uint32_t n = p->slots & 255u, slots = p->slots >> 8, ex = p->slots >> 24, bad = 0;
+    if (UNLIKELY(p->key != h) || UNLIKELY(p->age != ln_age) || UNLIKELY(p->names == 0)
+        || UNLIKELY(!ln_young(vm, to)) || UNLIKELY(LH(to) != ((uint64_t)vm->empty_shape_id << 32 | 4u << 16 | CELL_OBJECT))
+        || UNLIKELY(LF(to + OFF_OBJ_PROTO) != vm->object_proto) || UNLIKELY(LF(to + OFF_OBJ_OVERFLOW) != 0)
+        || UNLIKELY(vm->fuel_budget_left <= p->names)) return 0;
+    uint32_t kv = SV_EMPTY;
+    if (ex != 255u) {
+        kv = LF(from + OFF_OBJ_SLOTS + ex * 4u);
+        bad |= TAG(kv) == STAG_BOXED_DOUBLE || kv == SV_EMPTY;
+    }
+    for (uint32_t j = 0; j < n; j++, slots >>= 4) {
+        uint32_t v = LF(from + OFF_OBJ_SLOTS + (slots & 15u) * 4u);
+        bad |= TAG(v) == STAG_BOXED_DOUBLE || v == SV_EMPTY;
+        LF(to + OFF_OBJ_SLOTS + j * 4u) = v;
+    }
+    if (UNLIKELY(bad)) {
+        for (uint32_t j = 0; j < n; j++) LF(to + OFF_OBJ_SLOTS + j * 4u) = SV_EMPTY;
+        return 0;
+    }
+    if (ex != 255u) *extracted = kv;
+    LH(to) = (uint32_t)LH(to) | (uint64_t)p->shape << 32;
+    vm->fuel_budget_left -= p->names;
+    return 1;
+}
+LN_NI int ln_keys_copy(LCopy *c, uint32_t from, uint32_t to, uint32_t *extracted) {
+    LN_VM;
+    if ((LN_STRESS && vm->gc_stress) || TAG(from) != 0 || (uint8_t)LH(from) != CELL_OBJECT || from == to
+        || vm->object_proto == 0 || LF(vm->object_proto + OFF_OBJ_PROTO) != 0) return 0;
+    uint64_t h = LH(from) & LMASK;
+    uint32_t shape = (uint32_t)(h >> 32), cap = (uint32_t)h >> 16;
+    const ForInCacheEntry *keys = &vm->for_in_cache[shape & 255u];
+    LPlan *p = ln_plan_slot(c, h, ln_age);
+    if (p->key != h || p->age != ln_age) *p = (LPlan){ .key = h, .age = ln_age };
+    if (p->names != 0 || p->tries == 4u || keys->shape_id != shape || keys->count - 1u >= 5u) return 0;
+    uint64_t plan = ibex_aot_copy_layout(vm, c->site, shape, (uint32_t)(LH(vm->object_proto) >> 32), c->excluded, c->count);
+    p->tries++;
+    uint32_t res = (uint32_t)(plan >> 32), raw = (uint32_t)plan, n = raw & 255u, ex = 255u;
+    if (res == 0 || n > 4u) return 0;
+    uint32_t used = 0;
+    for (uint32_t j = 0, s = raw >> 8; j < n; j++, s >>= 4) {
+        uint32_t sl = s & 15u;
+        if (sl >= cap) return 0;
+        used |= 1u << sl;
+    }
+    if (n < keys->count) {
+        if (!extracted || keys->count - n != 1u) return 0;
+        for (uint32_t j = 0; j < keys->count; j++) {
+            const LWide *e = ln_second(cage, vm->by_val_get, h, keys->keys[j]);
+            if (!e) return 0;
+            uint32_t sl = (uint32_t)e[1].v - ((uint32_t)PIC_OWN_INLINE << 24);
+            if (sl >= 16u || sl >= cap) return 0;
+            if (!(used & (1u << sl))) { ex = sl; break; }
+        }
+        if (ex == 255u) return 0;
+    }
+    p->shape = res; p->slots = (raw & 0xffffffu) | (ex << 24); p->names = (uint16_t)keys->count;
+    return lq_keys_copy(c, from, to, extracted);
 }
 
 LN_NI uint32_t ln_iter_open(LRoot *top, uint32_t v) {
@@ -1069,6 +1163,37 @@ LN_IN uint32_t ln_step(const VmState *vm, uint32_t it, uint32_t next, LSteps *e)
     LStep s = lq_step(it, next);
     *e = (LSteps){ s.at, s.left, s.of + OFF_ARR_STORAGE, LF(s.of + OFF_ARR_STORAGE) };
     return s.v;
+}
+/* @ref LLP 0024#2411-loops-over-plain-numbers — a run of unequal string keys in a for-of filter.
+ * The ordinary step handles a possible match, a hole, a getter, a different shape and the refill.
+ * It keeps the last row on the done edge, so return that row even when we skip the whole tail. */
+LN_NI uint32_t ln_skip_rows(VmState *vm, uint32_t it, LSteps *e, const LView *w, uint32_t k, uint32_t key) {
+    uint8_t *cage = LN_CAGE;
+    if (TAG(key) != STAG_STRING || LF(e->slot) != e->storage || (uint8_t)w->g.key != CELL_OBJECT) return SV_EMPTY;
+    int32_t off = (int32_t)LN_PART(w, k).off;
+    if (off <= 0 || vm->fuel_budget_left <= 1u) return SV_EMPTY;
+    uint32_t n = e->left < vm->fuel_budget_left ? e->left : vm->fuel_budget_left - 1u;
+    uint32_t step = 4u << (e->at & 1u), count = 0, last = SV_EMPTY;
+    uint64_t header = LH(key - STAG_STRING);
+    for (; count < n; count++) {
+        uint32_t o = LF((e->at & ~1u) + count * step);
+        if (TAG(o) || o == it || (LH(o) & LMASK) != w->g.key) break;
+        uint32_t x = ln_slot(LN_CELL(o), (uint32_t)off);
+        if (TAG(x) != STAG_STRING || x == key) break;
+        uint64_t h = LH(x - STAG_STRING);
+        if ((h >> 32) == (header >> 32)) {
+            uint32_t len = (uint32_t)(h >> 32);
+            if (!len || (((h ^ CELL_STRING_INLINE) | (header ^ CELL_STRING_INLINE)) & (0xffu | FLAG_TWO_BYTE))) break;
+            /* As in ln_literal, both nonempty cells are padded to eight bytes. */
+            uint64_t diff = LW(x - STAG_STRING + OFF_STR_INLINE_DATA) ^ LW(key - STAG_STRING + OFF_STR_INLINE_DATA);
+            if ((diff << (len < 8u ? 64u - len * 8u : 0)) == 0) break;
+        }
+        last = o;
+    }
+    e->at += count * step; e->left -= count;
+    LF(it + OFF_OBJ_SLOTS + 4u) += 8u * count;
+    vm->fuel_budget_left -= count;
+    return last;
 }
 /* A property that the runtime would read itself, which does not charge for a getter. */
 LN_NI uint32_t ln_get_within(LRoot *top, uint32_t o, uint32_t atom) {
@@ -1208,7 +1333,7 @@ LN_NI uint32_t ln_in(LRoot *top, uint32_t k, uint32_t o) {
     ENTER();
     uint64_t r;
     if (ibex_try_in_obj_str_fast(vm, cage, UNP(k), UNP(o), &r)) return ln_pack(vm, r);
-    if (inline_in_dense_array(vm, cage, UNP(k), UNP(o))) return SV_TRUE;
+    if (TAG(k) != STAG_STRING && inline_in_dense_array(vm, cage, UNP(k), UNP(o))) return SV_TRUE;
     r = ETAG_BOOL | ibex_slow_in(vm, UNP(k), UNP(o));
     return ln_ret(vm, r);
 }
@@ -1243,16 +1368,11 @@ LN_COLD uint32_t ln_spend(LRoot *top, uint32_t n) {
     for (; n != 0; n--) if (UNLIKELY(--vm->fuel_budget_left == 0) && ln_refill(top) == SV_EMPTY) return SV_EMPTY;
     return SV_UNDEFINED;
 }
-extern void ibex_aot_settle(VmState *vm) IBEX_COLD;
 /* The same at the start of a function, where nothing is known yet that a collection would end. A program that
  * allocates little would keep its functions in the nursery for good, so it collects here. */
 LN_COLD uint32_t ln_refill_first(LRoot *top) {
-    LN_VM;
     if (ln_refill(top) == SV_EMPTY) return SV_EMPTY;
-    if (ln_unsettled <= 4096u) return SV_UNDEFINED;
-    ln_unsettled = 0;
-    ibex_aot_settle(vm);
-    return vm->status == DISPATCH_OK ? SV_UNDEFINED : SV_EMPTY;
+    return ln_try_settle(top);
 }
 
 /* Half of the native stack of this thread stays free for the runtime, which bounds its own nesting by count. */

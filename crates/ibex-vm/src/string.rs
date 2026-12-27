@@ -1305,10 +1305,15 @@ mod tests {
                 let branch = concat(&mut vm, lhs, lhs).unwrap();
                 assert_eq!(vm.format_value(branch), format!(":{body}:{body}"));
                 assert_eq!(vm.format_value(vm.root_at(saved)), format!(":{body}"));
-                assert_eq!(
-                    vm.format_value(vm.root_at(current)),
-                    format!(":{body}{}", "x".repeat(63))
-                );
+                assert_eq!(vm.format_value(vm.root_at(current)), format!(":{body}{}", "x".repeat(63)));
+                // Interleaved builders keep prior tips warm across nested concats.
+                let body2 = ch.repeat(10_000); let p2 = vm.alloc_str(&body2).unwrap();
+                let (v_pfx, r_p2) = (vm.root_at(start), vm.push_root(Value::from_string(p2)));
+                let v_p2 = vm.root_at(r_p2); let b2 = concat(&mut vm, v_pfx, v_p2).unwrap();
+                let r_b2 = vm.push_root(b2); let tail = vm.alloc_str("z").unwrap();
+                let v_cur = vm.root_at(current); let cur2 = concat(&mut vm, v_cur, Value::from_string(tail)).unwrap();
+                assert_eq!(vm.format_value(cur2), format!(":{body}{}z", "x".repeat(63)));
+                assert_eq!(vm.format_value(vm.root_at(r_b2)), format!(":{body2}"));
                 vm.pop_roots(start);
             }
         }

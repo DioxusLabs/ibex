@@ -578,6 +578,17 @@ int ibex_try_add_str_fast(
                     }
                 }
             }
+            if (b_no_alias && a_ext != vm->str_append_ext_id) {
+                for (uint32_t ti = 0; ti < 12u; ti++) {
+                    if (vm->str_append_tips[ti].ext_id == a_ext) {
+                        StrAppendTip old = { vm->str_append_base, vm->str_append_ext_id, vm->str_append_ept_handle, vm->str_append_used, vm->str_append_cap };
+                        StrAppendTip hit = vm->str_append_tips[ti];
+                        vm->str_append_base = hit.base; vm->str_append_ext_id = hit.ext_id; vm->str_append_ept_handle = hit.ept_handle; vm->str_append_used = hit.used; vm->str_append_cap = hit.cap;
+                        vm->str_append_tips[ti] = old;
+                        break;
+                    }
+                }
+            }
             if (b_no_alias && vm->str_append_base != NULL && a_ext == vm->str_append_ext_id
                 && a_ept == vm->str_append_ept_handle && a_blen == vm->str_append_used
                 && (!b2 || a2) && vm->nursery_end >= vm->nursery_ptr && vm->nursery_end - vm->nursery_ptr >= 32u) {

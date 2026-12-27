@@ -1148,7 +1148,7 @@ pub fn string_trim(vm: &mut Vm, this_val: Value) -> Result<Value, Value> {
 /// Direct heap-to-heap string concatenation for any combination of 1-byte and 2-byte strings
 /// (zero intermediate Rust `String` / UTF-8 roundtrip!).
 pub fn string_concat_values(vm: &mut Vm, a: Value, b: Value) -> Result<Value, OutOfMemory> {
-    crate::pic_cache::flush_str_append_tip(vm);
+    crate::pic_cache::sync_str_append_tips(vm);
     let (_, tb_a, len_a, _) = unsafe { string_parts(&vm.heap, a.as_ptr().unwrap()) };
     let (_, tb_b, len_b, _) = unsafe { string_parts(&vm.heap, b.as_ptr().unwrap()) };
     if len_a == 0 {
@@ -1224,6 +1224,7 @@ pub fn string_concat_values(vm: &mut Vm, a: Value, b: Value) -> Result<Value, Ou
                 vm.heap
                     .try_append_external_tail_parts(ext_id, byte_len_a, b_bytes_needed)
             {
+                crate::pic_cache::disarm_str_append_tip(vm, ext_id);
                 if let Some((b_off, b_blen)) = b_same_ext_off {
                     unsafe {
                         let src_ptr = base_ptr.add(b_off);

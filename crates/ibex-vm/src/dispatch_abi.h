@@ -19,7 +19,7 @@
 #define DISPATCH_VERIFY_ERR 4
 
 /* AOT ABI constants (exact lockstep with crates/ibex-vm/src/abi.rs) */
-#define IBEX_AOT_ABI_VERSION 18u
+#define IBEX_AOT_ABI_VERSION 19u
 #define FUNC_FLAG_CLASS_CTOR 1u
 #define FUNC_FLAG_NEEDS_ARGC 2u
 #define FUNC_FLAG_DERIVED_CTOR (1u << 7)
@@ -140,6 +140,7 @@ typedef struct { uint32_t brand_shape, target_shape, slot, new_shape; } PrivBran
 typedef struct { uint64_t target, this_arg, arg0, arg1; uint32_t tag, pad; } BoundFnFast;
 typedef struct { uint64_t callback, arg; uint32_t child, pad; } CMicrotaskJob;
 typedef struct { uint32_t rhs_props_shape, proto_epoch; uint16_t proto_slot, flags; uint32_t rhs_proto; } InstanceOfEntry;
+typedef struct { uint8_t *base; uint32_t ext_id, ept_handle, used, cap; } StrAppendTip;
 typedef uint64_t (*IbexFastExtFn)(void *ctx, VmState *vm, uint32_t bound_cap, uint64_t this_raw, const uint64_t *args, uint32_t argc, int32_t *out_status);
 
 #if defined(IBEX_JIT) && !defined(IBEX_DISPATCH_JIT_CACHE_H)
@@ -291,6 +292,7 @@ struct VmState {
     struct { uint64_t numbers[2]; uint32_t strings[2]; } decimals;
 #endif
     uint32_t *lean_sp, *lean_base, *lean_end; uintptr_t lean_limit; const void *lean_owner; uint32_t lean_deep_chain; uintptr_t native_low, native_reserve;
+    StrAppendTip str_append_tips[12];
 #ifdef IBEX_HOST_ASYNC_CONTEXT
     /* Bit 0: async context active (1 when set). Bit 31: promise hooks active. */
     uint32_t async_context_flags;
@@ -304,9 +306,7 @@ struct VmState {
 #ifdef IBEX_WANT_DIRECT_DISPATCH
     struct { uintptr_t start, len, bias; } dispatch_window;
 #endif
-    IbexFastExtFn fast_ext_fn;
-    void *fast_ext_ctx;
-    uint32_t fast_ext_guards, fast_ext_mod_id;
+    IbexFastExtFn fast_ext_fn; void *fast_ext_ctx; uint32_t fast_ext_guards, fast_ext_mod_id;
 };
 #if defined(IBEX_JIT) && defined(__x86_64__) && (defined(__unix__) || defined(__APPLE__))
 _Static_assert(offsetof(VmState, forward_proofs) == offsetof(VmState, forward_proof_generation) + 4, "ForwardProof table alignment");

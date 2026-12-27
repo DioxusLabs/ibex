@@ -160,6 +160,25 @@ fn range_of(op: u32, a: Range, b: Range) -> Option<Range> {
 }
 
 impl Lean<'_> {
+    /// `for (const row of rows) if (row.field !== key) continue;` before the body.
+    /// @ref LLP 0024#2411-loops-over-plain-numbers — skip only complete, unobservable steps.
+    pub(super) fn skip_rows(&self, i: usize, row: u8, iter: usize) -> Option<String> {
+        let fa = self.fa;
+        let Op::GetById { obj, atom, dst, .. } = fa.insts.get(i + 1)?.op else { return None };
+        let Op::JStrictNeq { a, b, target } = fa.insts.get(i + 2)?.op else { return None };
+        let key = if a == dst { b } else if b == dst { a } else { return None };
+        if self.within.is_some() || obj != row || key == row || key == dst || fa.live_in[i].contains(dst) { return None; }
+        let head = fa.insts[i].pc;
+        if target != head {
+            let j = fa.pc_to_idx[&target];
+            if j <= i + 2 || !matches!(fa.insts[j].op, Op::Jmp { target } | Op::Jmp32 { target } if target == head) { return None; }
+        }
+        let (g, field) = self.grouped(i + 1, row, (atom, Part::Read))?;
+        let test = *self.webs.input[i].get(&key)?;
+        if self.unboxed.contains(&test) || self.kinds[test] & kinds::STRING == 0 { return None; }
+        Some(format!("ln_skip_rows(vm, {}, &e{iter}, H[{g}].first, {}u, {})", self.name(iter), field >> 16, self.name(test)))
+    }
+
     fn copied(&self) -> Option<&Loop> { self.within.map(|l| &self.loops[l]) }
     fn num(&self, web: usize) -> Option<Num> { self.copied()?.nums.get(&web).copied() }
     /// The number of a name that has no other form where the code is.
@@ -335,7 +354,7 @@ impl Lean<'_> {
             Act::Length(..) | Act::Code(..) => true,
             Act::Pop(..) | Act::Push(..) => calm,
             Act::Item(_, _, Reg(k)) => raw.contains(&self.webs.input[i][&k]),
-            Act::Store(_, Reg(k), _) => calm && raw.contains(&self.webs.input[i][&k]),
+            Act::Store(o, Reg(k), _) => (calm || e.views.contains_key(&self.webs.input[i][&o])) && raw.contains(&self.webs.input[i][&k]),
             Act::Math(_, Reg(a), ..) | Act::Compare(_, a, _) | Act::Step(a, _) => raw.contains(&self.webs.input[i][&a]),
             _ => false,
         };
@@ -654,7 +673,14 @@ impl Lean<'_> {
         }
         let made = self.webs.output[i].values().chain(match self.fa.insts[i].op { Op::IterNext { dst, .. } => self.webs.input[i].get(&dst), _ => None });
         let lists = &self.copied().expect("a copy").lists;
-        let new: String = made.filter(|w| self.again[**w].is_none()).filter_map(|w| Some(format!("{}f{w} = 0; ", lists.get(w)?.now(*w, "LT_ASK")))).collect();
+        let new: String = made.filter(|w| self.again[**w].is_none()).filter_map(|&w| {
+            let list = lists.get(&w)?;
+            Some(if list.view.is_some() && !self.unboxed.contains(&w) {
+                format!("LN_ASK_VIEW({w}, {}, {}u); {}", self.name(w), list.want, list.seen(w))
+            } else {
+                format!("{}f{w} = 0; ", list.now(w, "LT_ASK"))
+            })
+        }).collect();
         self.out += &new;
         self.out.push('\n');
         if self.out[start..].contains(&self.leave(i)) { self.copied().expect("a copy").exits.borrow_mut().insert(i); }
@@ -831,7 +857,10 @@ impl Lean<'_> {
     fn open_at(&self, i: usize, w: usize, most: &str) -> (String, String) {
         let (o, list, k) = (self.name(w), &self.copied().expect("a copy").lists[&w], self.within.expect("a copy"));
         let (want, seen) = (list.want, list.seen(w));
-        let look = if most == "LT_VALUES" { format!("if (UNLIKELY(t{w} == LT_ASK)) {{ LN_ASK({w}, {o}, {want}u) {seen}}} ") } else { format!("if (UNLIKELY(t{w} != {most}) && t{w} <= LT_ASK) {{ LN_LOOK_OPEN({w}, {o}, {want}u) {seen}}} ") };
+        let look = if most == "LT_VALUES" {
+            if want & 4 != 0 { format!("if (UNLIKELY(t{w} <= LT_ASK)) {{ LN_LOOK_PUSH({w}, {o}, {want}u) {seen}}} ") }
+            else { format!("if (UNLIKELY(t{w} == LT_ASK)) {{ LN_ASK({w}, {o}, {want}u) {seen}}} ") }
+        } else { format!("if (UNLIKELY(t{w} != {most}) && t{w} <= LT_ASK) {{ LN_LOOK_OPEN({w}, {o}, {want}u) {seen}}} ") };
         (format!("{look}Q{k}_{i}: ; "), format!("if (t{w} == LT_VALUES && f{w} == LT_LAZY) {{ f{w} = ln_may({o}, {want}u); goto Q{k}_{i}; }} else "))
     }
     /// The array behind list `w` has another length. Other names can hold the same one.
@@ -854,7 +883,8 @@ impl Lean<'_> {
     fn on_list(&mut self, i: usize, act: Act) -> bool {
         let (o, key) = match act { Act::Length(_, o) | Act::Method(_, o, _) | Act::Push(_, o, ..) | Act::Pop(_, o, _) => (o, None), Act::Item(_, o, k) | Act::Store(o, k, _) => (o, Some(k)), Act::Code(_, o, k, _) => (o, Some(Reg(k))), _ => return false };
         let (w, calm) = (self.webs.input[i][&o], self.copied().is_some_and(|l| l.calm));
-        if !self.copied().is_some_and(|l| l.lists.contains_key(&w)) || (!calm && matches!(act, Act::Method(..) | Act::Push(..) | Act::Pop(..) | Act::Store(..))) { return false; }
+        let view = self.copied().and_then(|l| l.lists.get(&w)?.view);
+        if !self.copied().is_some_and(|l| l.lists.contains_key(&w)) || (!calm && (matches!(act, Act::Method(..) | Act::Push(..) | Act::Pop(..)) || (matches!(act, Act::Store(..)) && view.is_none()))) { return false; }
         let changed = self.changed(i, o);
         let (o, leave) = (self.name(w), self.leave(i));
         let mut code = "{ ".to_owned();
@@ -866,7 +896,6 @@ impl Lean<'_> {
         } else { String::new() };
         let at = format!("LIKELY((uint64_t)({k}) < n{w})");
         // The most likely kind of a typed array comes first, and the code for anything else is short.
-        let view = self.copied().and_then(|l| l.lists[&w].view);
         let most = view.and_then(|kind| {
             let (more, then) = match act {
                 Act::Item(d, ..) => match element(kind, w, &k) {
@@ -880,6 +909,7 @@ impl Lean<'_> {
             let (at, l) = (format!("(uint64_t)({k}) < e{w} && {more}"), self.within.expect("a copy"));
             Some(format!("if (LIKELY({at})) A{l}_{i}: {{ {then} }} else {{ {}if ({at}) goto A{l}_{i}; ", self.look_at(w, "LT_NONE")))
         });
+        if !calm && matches!(act, Act::Store(..)) && most.is_none() { return false; }
         if let Some(most) = &most { code += most; }
         let called = |callee: Option<u8>, name: &str| callee.map_or_else(|| "1".to_owned(), |c| format!("{} == ln_fn[LQ_{name}]", self.u(i, c)));
         match act {
@@ -917,6 +947,7 @@ impl Lean<'_> {
                 }
             },
             // What a store does to an array can change it, unlike a typed one.
+            Act::Store(..) if most.is_some() && !calm => code += &leave,
             Act::Store(..) if most.is_some() => return self.or_usual(i, &code, &format!("if (t{w} < LT_VIEW || t{w} == LT_DOUBLES) {{ {changed}}} }} ")),
             Act::Store(_, _, v) => {
                 let (at, held) = (format!("{at} && LIKELY(f{w} & LT_OPEN)"), format!("LIKELY(LN_ITEM(p{w}, {k}) != SV_EMPTY)"));
@@ -934,7 +965,9 @@ impl Lean<'_> {
                 return self.or_usual(i, &code, &format!("if (t{w} < LT_VIEW || t{w} == LT_DOUBLES) {{ {changed}}} "));
             }
             Act::Method(d, _, name) => {
-                let _ = write!(code, "if (LIKELY(t{w} > LT_NONE) && LIKELY(f{w} & {})) {} = ln_fn[LQ_{name}]; else ", if name == "push" { "LT_PUSH" } else { "LT_POP" }, self.d(i, d));
+                let list = &self.copied().expect("a copy").lists[&w];
+                let look = if name == "push" { format!("if (UNLIKELY(t{w} <= LT_ASK)) {{ LN_LOOK_PUSH({w}, {o}, {}u) {}}} ", list.want, list.seen(w)) } else { String::new() };
+                let _ = write!(code, "{look}if (LIKELY(t{w} > LT_NONE) && LIKELY(f{w} & {})) {} = ln_fn[LQ_{name}]; else ", if name == "push" { "LT_PUSH" } else { "LT_POP" }, self.d(i, d));
                 return self.or_usual(i, &code, "");
             }
             Act::Code(d, _, _, callee) => {
@@ -979,6 +1012,28 @@ impl Lean<'_> {
         true
     }
 
+    /// The original loop has no live scratch registers at its header. A copied writer
+    /// needs no extra frame, and the cursor of the numeric loop stays a plain integer.
+    /// @ref LLP 0004#captured-string-appends — share the writer proof and the prefix commit.
+    fn append_run(&self, top: usize) -> Option<String> {
+        let l = self.copied()?;
+        if self.body.of[top] != 0 || !self.fa.handlers.is_empty() || !matches!(self.fa.insts[top].op, Op::GetLength { .. }) { return None; }
+        let fa = self.prep.analyses[self.fa.fn_id as usize].as_ref()?;
+        let at = *fa.pc_to_idx.get(&self.body.at[top])?;
+        let crate::append_loop::Append { recv, array, index, ic, atom, skip, id, uv, call_pc } = crate::append_loop::plan(self.prep, fa, at)?;
+        let copied = self.body.forms.range(top..=l.to).any(|(_, form)| {
+            let super::Form::Enter(n) = form else { return false };
+            let copy = &self.body.copies[*n];
+            copy.fn_id == id && copy.up == 0 && copy.call == call_pc
+        });
+        let w = *self.webs.input[top].get(&index)?;
+        if !copied || !matches!(self.plain(w), Some(Num::Whole((_, hi))) if hi >= INT32.1) { return None; }
+        let site = self.sites.iter().position(|&s| s == (fa.fn_id, atom, ic))?;
+        let (o, a) = (self.u(top, recv), self.u(top, array));
+        let entry = format!("{}_enter_{id}", self.prefix);
+        Some(format!("{{ extern __attribute__((visibility(\"hidden\"))) int32_t {entry}(VmState *, CallFrame *, uint64_t *); i{w} += (int32_t)ln_append({o}, &sites[{site}], {a}, i{w}, {skip}u, {id}u, {uv}u, {entry}); }} "))
+    }
+
     /// The copies of all loops, with the ways into and out of them.
     pub(super) fn copy_loops(&mut self) {
         for k in 0..self.loops.len() {
@@ -988,6 +1043,7 @@ impl Lean<'_> {
             let (from, to) = (self.loops[k].from, self.loops[k].to);
             for i in from..=to {
                 let _ = write!(self.out, "L{k}_{i}: ; ");
+                if i == from && let Some(code) = self.append_run(i) { self.out += &code; }
                 self.copied_inst(i);
             }
             if op_normal_succs(self.fa.insts[to].op, to, self.fa.insts.len(), &self.fa.pc_to_idx).into_iter().flatten().any(|s| s == to + 1) { let _ = writeln!(self.out, "goto {};", self.label(to + 1)); }
@@ -1013,7 +1069,13 @@ impl Lean<'_> {
                 Num::Double => write!(code, "if (UNLIKELY(!ln_number(cage, {name}, d{w}, &d{w}))) {fail} "),
             };
         }
-        for (&w, list) in &l.lists { let _ = write!(code, "{}f{w} = 0; ", list.now(w, "LT_ASK")); }
+        for (&w, list) in &l.lists {
+            if list.view.is_some() && live.contains(&w) && !self.unboxed.contains(&w) {
+                let _ = write!(code, "LN_ASK_VIEW({w}, {}, {}u); {}", self.name(w), list.want, list.seen(w));
+            } else {
+                let _ = write!(code, "{}f{w} = 0; ", list.now(w, "LT_ASK"));
+            }
+        }
         for &g in &l.exact {
             if self.before[t].contains(&(g, Fact::Plan)) { let _ = write!(code, "if (UNLIKELY(!LN_EXACT(g{g}))) {fail} "); }
             else if self.before[t].contains(&(g, Fact::May)) { let _ = write!(code, "if (UNLIKELY(!LN_EXACT(g{g}) && g{g} != (LView *)1)) {fail} "); }

@@ -349,7 +349,7 @@ pub struct JitLoop {
 }
 
 /// Current AOT ABI version verified at module registration time.
-pub const IBEX_AOT_ABI_VERSION: u32 = 18;
+pub const IBEX_AOT_ABI_VERSION: u32 = 19;
 
 /// Maximum native C-stack recursion depth for AOT functions (protects 512 KiB iOS stacks).
 pub const AOT_MAX_DEPTH: u32 = 256;
@@ -1212,6 +1212,7 @@ pub struct VmState {
     pub lean_deep_chain: u32, // A property lookup has paid fuel for a long prototype chain.
     /// Low end of the entered thread's native stack, and how much of it to keep free (0 if unknown).
     pub native_low: usize, pub native_reserve: usize,
+    pub str_append_tips: [StrAppendTip; 12],
     #[cfg(feature = "host-async-context")]
     pub async_context_flags: u32, // Bit 0: async context active; bit 31: PROMISE_HOOK_FLAG.
     #[cfg(feature = "ssa-abi")]
@@ -1222,11 +1223,9 @@ pub struct VmState {
     /// @ref LLP 0001#3.4 — active code range and interpreter table bias.
     #[cfg(ibex_direct_dispatch)]
     pub(crate) dispatch_window: [usize; 3],
-    pub fast_ext_fn: Option<IbexFastExtFn>,
-    pub fast_ext_ctx: *mut core::ffi::c_void,
-    pub fast_ext_guards: u32,
-    pub fast_ext_mod_id: u32,
+    pub fast_ext_fn: Option<IbexFastExtFn>, pub fast_ext_ctx: *mut core::ffi::c_void, pub fast_ext_guards: u32, pub fast_ext_mod_id: u32,
 }
+#[repr(C)] #[derive(Clone, Copy)] pub struct StrAppendTip { pub base: *mut u8, pub ext_id: u32, pub ept_handle: u32, pub used: u32, pub cap: u32 }
 
 impl VmState {
     #[cfg(all(unix, feature = "jit", target_arch = "x86_64"))]

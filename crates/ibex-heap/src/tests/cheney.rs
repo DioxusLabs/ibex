@@ -480,7 +480,14 @@ fn adaptive_nursery_follows_survival_within_its_reserve() {
         cycle(&mut heap, 1, 1);
     }
     assert_eq!(size(&heap), 4 * MB, "minors of a nearly empty nursery say nothing");
-    for expected in [4, 4, 8, 8, 8, 16, 16, 16, 16] {
+    // Ten of 64 cells qualify. Eleven interrupt the run. At 8 MiB even
+    // sixteen of 128 (one eighth) are too many to justify another doubling.
+    for (live, expected) in [(10, 4), (11, 4), (10, 4), (10, 8), (16, 8), (16, 8), (16, 8)] {
+        cycle(&mut heap, u32::MAX, live);
+        assert_eq!(size(&heap), expected * MB);
+    }
+    heap.collect_major(&mut VecRoots(vec![])).unwrap();
+    for expected in [4, 8, 8, 8, 16, 16, 16, 16] {
         cycle(&mut heap, u32::MAX, 1);
         assert_eq!(size(&heap), expected * MB);
     }

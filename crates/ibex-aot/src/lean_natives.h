@@ -94,6 +94,9 @@ LN_IN uint32_t ln_form_of(const uint8_t *cage, uint32_t o, uint32_t k) {
 }
 LN_IN uint32_t ln_coll_method(const uint8_t *cage, uint32_t o, uint32_t k) { return LIKELY((k = ln_form_of(cage, o, k)) != LN_STD) && LN_STANDARD(o, k) ? ln_fn[k] : SV_EMPTY; }
 
+LN_IN uint32_t ln_push_in(VmState *vm, const uint8_t *cage, uint32_t o, uint32_t v) {
+    return LN_STANDARD(o, LQ_push) ? ln_extend(vm, o, v) : SV_EMPTY;
+}
 LN_LEAF_STORE uint32_t lq_push(uint32_t o, uint32_t v) {
     LN_VM;
     return LN_STANDARD(o, LQ_push) ? ln_extend(vm, o, v) : SV_EMPTY;
@@ -268,32 +271,26 @@ LN_IN uint32_t ln_got(const uint8_t *cage, uint32_t o, int32_t at) {
     return LIKELY(at >= 0) ? LF(LF(o + OFF_COLL_ENTRIES) + OFF_SVA_SLOTS + (uint32_t)at * 4u + 4u) : at == -1 ? SV_UNDEFINED : SV_EMPTY;
 }
 LN_LEAF_STORE uint32_t ln_get_far(uint32_t o, uint32_t key) { LN_VM; return ln_got(cage, o, ln_entry_far(vm, o, key, NULL)); }
-LN_LEAF_STORE uint32_t ln_get_near(uint32_t o, uint32_t key) {
-    LN_VM;
-    int32_t at = ln_entry_at(vm, o, key);
-    return LIKELY(at != -2) ? ln_got(cage, o, at) : ln_get_far(o, key);
-}
 LN_LEAF_STORE uint32_t lq_get(uint32_t o, uint32_t key) {
     LN_VM;
     if (UNLIKELY(!LN_STANDARD(o, ln_form_of(cage, o, LQ_get)))) return SV_EMPTY;
     int32_t at = ln_entry_first(cage, o, key);
-    return LIKELY(at != -3) ? ln_got(cage, o, at) : ln_get_near(o, key);
+    if (LIKELY(at != -3)) return ln_got(cage, o, at);
+    at = ln_entry_at(vm, o, key);
+    return LIKELY(at != -2) ? ln_got(cage, o, at) : ln_get_far(o, key);
 }
 LN_LEAF_STORE uint32_t ln_has_far(uint32_t o, uint32_t key) {
     LN_VM;
     int32_t at = ln_entry_far(vm, o, key, NULL);
     return at >= 0 ? SV_TRUE : at == -1 ? SV_FALSE : SV_EMPTY;
 }
-LN_LEAF_STORE uint32_t ln_has_near(uint32_t o, uint32_t key) {
-    LN_VM;
-    int32_t at = ln_entry_at(vm, o, key);
-    return LIKELY(at != -2) ? SVB(at >= 0) : ln_has_far(o, key);
-}
 LN_LEAF_STORE uint32_t lq_has(uint32_t o, uint32_t key) {
     LN_VM;
     if (UNLIKELY(!LN_STANDARD(o, ln_form_of(cage, o, LQ_has)))) return SV_EMPTY;
     int32_t at = ln_entry_first(cage, o, key);
-    return LIKELY(at != -3) ? SVB(at >= 0) : ln_has_near(o, key);
+    if (LIKELY(at != -3)) return SVB(at >= 0);
+    at = ln_entry_at(vm, o, key);
+    return LIKELY(at != -2) ? SVB(at >= 0) : ln_has_far(o, key);
 }
 /* `o.set(key, v)` or `o.add(key)` while there is room, by the rules of `ibex_try_call_coll_fast`. */
 LN_LEAF_STORE uint32_t lq_insert(uint32_t o, uint32_t key, uint32_t v, uint32_t form) {
@@ -361,11 +358,17 @@ LN_LEAF_STORE uint32_t lq_charCodeAt(uint32_t s, uint32_t k) {
     if (UNLIKELY(k >> 3 >= units)) return SV_EMPTY;
     return SMI(wide ? rd_u16(data + (k >> 3) * 2u) : data[k >> 3]);
 }
-LN_IN uint32_t ln_code_at(const uint8_t *cage, uint32_t s, uint32_t k) {
+LN_IN uint32_t ln_code_at(const VmState *vm, const uint8_t *cage, uint32_t s, uint32_t k) {
     if (UNLIKELY(TAG(s) != STAG_STRING) || UNLIKELY(ln_std[LQ_charCodeAt] == 1u) || UNLIKELY((k & 0x80000007u) != STAG_SMI)) return SV_EMPTY;
-    uint64_t h = LH(s - STAG_STRING);
-    if (UNLIKELY((h & (0xffu | FLAG_TWO_BYTE)) != CELL_STRING_INLINE) || UNLIKELY(k >> 3 >= h >> 32)) return SV_EMPTY;
-    return SMI(cage[(s - STAG_STRING) + OFF_STR_INLINE_DATA + (k >> 3)]);
+    uint32_t sp = s - STAG_STRING, i = k >> 3;
+    uint64_t h = LH(sp);
+    if (UNLIKELY(i >= h >> 32)) return SV_EMPTY;
+    if (LIKELY((h & (0xffu | FLAG_TWO_BYTE)) == CELL_STRING_INLINE)) return SMI(cage[sp + OFF_STR_INLINE_DATA + i]);
+    if (LIKELY((h & (0xffu | FLAG_TWO_BYTE)) == CELL_STRING_EXT)) {
+        uint8_t *ep; uint32_t elen, cbytes = LF(sp + OFF_STR_EXT_BYTE_LEN);
+        if (LIKELY(ept_resolve(vm, LF(sp + OFF_STR_EXT_EPT), EPT_KIND_STRING, &ep, &elen)) && LIKELY(cbytes <= elen) && LIKELY(i < cbytes)) return SMI(ep[i]);
+    }
+    return SV_EMPTY;
 }
 /* One unit as a string. */
 LN_IN uint32_t ln_unit_text(const VmState *vm, uint32_t c) { return c < 128u && vm->ascii_chars[c] != 0 ? vm->ascii_chars[c] | STAG_STRING : SV_EMPTY; }
@@ -653,7 +656,7 @@ LN_IN int32_t ln_place_of(VmState *vm, uint32_t o, uint32_t form, uint32_t v) {
 LN_IN int32_t ln_where(VmState *vm, uint32_t o, uint32_t v, uint32_t text, uint32_t array) {
     const uint8_t *a, *b, *cage = LN_CAGE;
     uint32_t n, m;
-    if (TAG(o) == STAG_STRING) return UNLIKELY(ln_std[text] == 1u) || !ln_text(vm, o, &a, &n) || !ln_text(vm, v, &b, &m) || n > 256u ? -2 : ln_place(a, n, b, m);
+    if (TAG(o) == STAG_STRING) return UNLIKELY(ln_std[text] == 1u) || !ln_text(vm, o, &a, &n) || !ln_text(vm, v, &b, &m) || n > 4096u ? -2 : ln_place(a, n, b, m);
     return ln_kind(cage, o, CELL_ARRAY) ? ln_place_of(vm, o, array, v) : -2;
 }
 /* The same for a string, an object or a constant, when a look at each element is enough. */
@@ -682,6 +685,11 @@ LN_LEAF_STORE uint32_t ln_includes_far(uint32_t o, uint32_t v) {
 }
 LN_LEAF_STORE uint32_t lq_includes(uint32_t o, uint32_t v) {
     LN_VM;
+    if (TAG(o) == STAG_STRING) {
+        const uint8_t *a, *b; uint32_t n, m;
+        if (UNLIKELY(ln_std[LQ_includes] == 1u) || !ln_text(vm, o, &a, &n) || !ln_text(vm, v, &b, &m) || n > 4096u) return SV_EMPTY;
+        return SVB(ln_place(a, n, b, m) >= 0);
+    }
     int32_t at = ln_seen(cage, o, LQ_includes_value, v);
     return LIKELY(at != -2) ? SVB(at >= 0) : ln_includes_far(o, v);
 }
@@ -692,6 +700,11 @@ LN_LEAF_STORE uint32_t ln_index_far(uint32_t o, uint32_t v) {
 }
 LN_LEAF_STORE uint32_t lq_indexOf(uint32_t o, uint32_t v) {
     LN_VM;
+    if (TAG(o) == STAG_STRING) {
+        const uint8_t *a, *b; uint32_t n, m;
+        if (UNLIKELY(ln_std[LQ_indexOf] == 1u) || !ln_text(vm, o, &a, &n) || !ln_text(vm, v, &b, &m) || n > 4096u) return SV_EMPTY;
+        return SMI(ln_place(a, n, b, m));
+    }
     int32_t at = ln_seen(cage, o, LQ_indexOf_value, v);
     return LIKELY(at != -2) ? SMI(at) : ln_index_far(o, v);
 }

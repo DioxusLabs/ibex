@@ -52,6 +52,21 @@ LN_LEAF_STORE LList ln_list(uint32_t o, uint32_t want) {
     return l;
 }
 #define LN_ASK(w, o, want) { LList l = ln_list(o, want); p##w = l.at; n##w = l.n; t##w = l.type; f##w = l.may; if (t##w <= LT_ASK) __builtin_unreachable(); }
+/* Inline typed-array entry check for hoisted loop-invariant views; falls back to `ln_list` otherwise. */
+LN_IN void ln_ask_view(VmState *vm, uint8_t *cage, uint32_t o, uint32_t want, uint8_t **pp, uint32_t *pn, uint32_t *pt, uint32_t *pf) {
+    uint64_t h; uint32_t n, kind; uint8_t *p = NULL;
+    if (LIKELY(TAG(o) == 0) && LIKELY((uint8_t)(h = LH(o)) == CELL_TYPED_ARRAY)
+        && LIKELY((n = (uint32_t)(h >> 32)) <= INT32_MAX) && LIKELY((kind = (uint16_t)(h >> 16)) <= 8u)
+        && LIKELY(!((want & LT_OPEN) && LF(o + OFF_TA_PROPS) != 0))
+        && (n == 0 || LIKELY((p = ln_view(vm, o, h, 0, &kind, 1)) != NULL))) {
+        *pp = p; *pn = n; *pt = LT_VIEW + kind; *pf = LT_OPEN | LT_HELD | (kind << LT_KIND);
+        return;
+    }
+    LList l = ln_list(o, want);
+    *pp = l.at; *pn = l.n; *pt = l.type; *pf = l.may;
+    if (*pt <= LT_ASK) __builtin_unreachable();
+}
+#define LN_ASK_VIEW(w, o, want) ln_ask_view(vm, cage, (o), (want), &p##w, &n##w, &t##w, &f##w)
 /* The same for what reads a list, without a call when that is an array of values, which can have holes, or a short text.
  * The sum brings the first bit of both kinds of elements to the same place. */
 #define LN_LOOK_TEXT(w, o, want) { \
@@ -70,8 +85,31 @@ LN_LEAF_STORE LList ln_list(uint32_t o, uint32_t want) {
 #define LN_LOOK_AGAIN(w, o, want) { if (LIKELY(LN_HELD(w, o, want))) t##w = LT_VIEW + (f##w >> LT_KIND); else LN_ASK(w, o, want) }
 /* The same for a write. */
 #define LN_LOOK_OPEN(w, o, want) { if (LIKELY(LN_HELD(w, o, want))) t##w = LT_VIEW + (f##w >> LT_KIND); else if (t##w == LT_ASK) LN_ASK(w, o, want) }
+/* Inline packed-array check for push loops after a call (avoids falling to `ln_list` or `ln_push_one`). */
+#define LN_LOOK_PUSH(w, o, want) { uint32_t _s; uint64_t _h; \
+    if (LIKELY(TAG(o) == 0) && LIKELY(((_h = LH(o)) & (UINT64_C(0xf8000000ffff00ff) | (0xff00u & ~(uint64_t)FLAG_REMEMBERED))) == (CELL_ARRAY | (1u << 16))) \
+        && LIKELY(LN_STANDARD(o, LQ_push)) && LIKELY((_s = LF(o + OFF_ARR_STORAGE)) != 0) \
+        && LIKELY(ln_young(vm, _s) || (LH(_s) & FLAG_REMEMBERED)) && LIKELY(LF(_s + OFF_SVA_LEN) == (uint32_t)(_h >> 32)) \
+        && LIKELY(LH(_s) >> 32 < (1u << 28))) { \
+        p##w = cage + _s + OFF_SVA_SLOTS; n##w = (uint32_t)(_h >> 32); t##w = LT_VALUES; \
+        f##w = LT_OPEN | LT_PUSH | (((want) & LT_POP) && LN_STANDARD(o, LQ_pop) ? LT_POP : 0u); \
+    } else if (t##w == LT_ASK) LN_ASK(w, o, want) }
 /* Element `i` of the compact values, the units and the numbers at `p`. */
 #define LN_ITEM(p, i) (((LField *)(p))[i].v)
+
+/* @ref LLP 0004#captured-string-appends — the compact site must still name an own data slot. */
+LN_NI uint32_t ln_append(uint32_t recv, const LSite *site, uint32_t list, int64_t cursor,
+    uint32_t skip, uint32_t sink, uint32_t upval, IbexAotFn entry) {
+    LN_VM;
+    if ((uint64_t)cursor > INT32_MAX || TAG(list) != 0 || !ln_kind(cage, recv, CELL_OBJECT)
+        || !ln_knows(cage, recv, site) || (int32_t)site->off <= 0) return 0;
+    uint32_t method = ln_slot(LN_CELL(recv), site->off);
+    if (TAG(method) != 0) return 0;
+    uint32_t n = ibex_aot_append_cells(vm, cage, list, (uint32_t)cursor, skip,
+        vm->fuel_budget_left, method, sink, upval, entry);
+    vm->fuel_budget_left -= 2u * n;
+    return n;
+}
 #define LN_ITEM64(p, i) (((LWide *)(p))[i].v)
 #define LN_WORD(p, i, type) ((type) == LT_WORDS ? (int64_t)(int32_t)((LWord *)(p))[i].v : (int64_t)((LWord *)(p))[i].v)
 /* The integer that `d` is, or INT64_MIN. */

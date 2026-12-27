@@ -880,6 +880,21 @@ pub(crate) fn refresh_full_pic_and_mega_put(
     }
 }
 
+/// Sync C-advanced external-string tail-append `used_len` values back into `Heap::externals` without disarming.
+#[inline]
+pub(crate) fn sync_str_append_tips(vm: &mut Vm) {
+    let ext_id = vm.state.str_append_ext_id;
+    if ext_id != u32::MAX {
+        vm.heap
+            .set_external_used(ext_id, vm.state.str_append_used as usize);
+    }
+    for tip in &vm.state.str_append_tips {
+        if tip.ext_id != u32::MAX {
+            vm.heap.set_external_used(tip.ext_id, tip.used as usize);
+        }
+    }
+}
+
 /// Flush any C-advanced external-string tail-append `used_len` back into `Heap::externals` and disarm.
 ///
 /// @ref LLP 0007.015#23-zero-ffi-c-external-string-tail-append-tip-cache-abirs-dispatch_abih-dispatch_collc-string_opsrs-vmrs-realm_templaters — flush C append tip
@@ -892,9 +907,32 @@ pub(crate) fn flush_str_append_tip(vm: &mut Vm) {
         vm.state.str_append_ext_id = u32::MAX;
         vm.state.str_append_base = core::ptr::null_mut();
     }
+    for tip in &mut vm.state.str_append_tips {
+        if tip.ext_id != u32::MAX {
+            vm.heap.set_external_used(tip.ext_id, tip.used as usize);
+            tip.ext_id = u32::MAX;
+            tip.base = core::ptr::null_mut();
+        }
+    }
 }
 
-/// Arm the C external-string tail-append tip cache for a mutable `StringExternalCell` with spare capacity.
+/// Disarm any active or saved append tip for `ext_id` without writing back a stale `used` length.
+#[inline]
+pub(crate) fn disarm_str_append_tip(vm: &mut Vm, ext_id: u32) {
+    if vm.state.str_append_ext_id == ext_id {
+        vm.state.str_append_ext_id = u32::MAX;
+        vm.state.str_append_base = core::ptr::null_mut();
+    }
+    for tip in &mut vm.state.str_append_tips {
+        if tip.ext_id == ext_id {
+            tip.ext_id = u32::MAX;
+            tip.base = core::ptr::null_mut();
+        }
+    }
+}
+
+/// Arm the C external-string tail-append tip cache for a mutable `StringExternalCell` with spare capacity,
+/// keeping up to 12 displaced tips warm for nested/recursive string builders.
 #[inline]
 pub(crate) fn arm_str_append_tip(
     vm: &mut Vm,
@@ -905,11 +943,41 @@ pub(crate) fn arm_str_append_tip(
     cap: usize,
 ) {
     if cap > used && cap <= u32::MAX as usize && !base.is_null() {
+        let old_id = vm.state.str_append_ext_id;
+        if old_id != u32::MAX && old_id != ext_id {
+            let old = crate::abi::StrAppendTip {
+                base: vm.state.str_append_base,
+                ext_id: old_id,
+                ept_handle: vm.state.str_append_ept_handle,
+                used: vm.state.str_append_used,
+                cap: vm.state.str_append_cap,
+            };
+            let pos = vm.state.str_append_tips.iter().position(|t| t.ext_id == ext_id);
+            if let Some(i) = pos {
+                vm.state.str_append_tips[i] = old;
+            } else {
+                let evicted = vm.state.str_append_tips[11];
+                if evicted.ext_id != u32::MAX {
+                    vm.heap.set_external_used(evicted.ext_id, evicted.used as usize);
+                }
+                vm.state.str_append_tips.copy_within(0..11, 1);
+                vm.state.str_append_tips[0] = old;
+            }
+        } else {
+            for tip in &mut vm.state.str_append_tips {
+                if tip.ext_id == ext_id {
+                    tip.ext_id = u32::MAX;
+                    tip.base = core::ptr::null_mut();
+                }
+            }
+        }
         vm.state.str_append_base = base;
         vm.state.str_append_ext_id = ext_id;
         vm.state.str_append_ept_handle = ept_handle;
         vm.state.str_append_used = used as u32;
         vm.state.str_append_cap = cap as u32;
+    } else {
+        disarm_str_append_tip(vm, ext_id);
     }
 }
 

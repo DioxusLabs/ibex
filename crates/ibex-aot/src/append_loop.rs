@@ -67,21 +67,27 @@ fn capture(fa: &FuncAnalysis) -> Option<u8> {
     }
 }
 
-pub(crate) fn emit(
-    out: &mut String,
-    helpers: &mut String,
-    module: &PreparedModule<'_>,
-    fa: &FuncAnalysis,
-    top: usize,
-    prefix: &str,
-) {
+pub(crate) struct Append {
+    pub recv: u8,
+    pub array: u8,
+    pub index: u8,
+    pub ic: u8,
+    pub atom: u16,
+    pub skip: u32,
+    pub id: u32,
+    pub uv: u8,
+    pub call_pc: usize,
+}
+
+/// Match the original bytecode, before either backend copies the writer into the loop.
+pub(crate) fn plan(module: &PreparedModule<'_>, fa: &FuncAnalysis, top: usize) -> Option<Append> {
     let insts = &fa.insts[top..];
     let GetLength {
         dst: len,
         obj: array,
     } = insts[0].op
     else {
-        return;
+        return None;
     };
     let (skip, body) = match &insts[1..] {
         [
@@ -94,7 +100,7 @@ pub(crate) fn emit(
         rest => (0, rest),
     };
     let [test, exit, get, element, call, step, back, ..] = body else {
-        return;
+        return None;
     };
     let (JLess {
         a: index,
@@ -107,19 +113,19 @@ pub(crate) fn emit(
         target,
     }) = test.op
     else {
-        return;
+        return None;
     };
     let GetById {
         dst: method,
         obj: recv,
         ic,
-        ..
+        atom,
     } = get.op
     else {
-        return;
+        return None;
     };
     let GetByVal { dst: arg, obj, key } = element.op else {
-        return;
+        return None;
     };
     let CallThis1 {
         dst: result,
@@ -128,12 +134,12 @@ pub(crate) fn emit(
         a0,
     } = call.op
     else {
-        return;
+        return None;
     };
     let mut regs = RegSet::EMPTY;
     for r in [index, array, recv, len, method, arg, result] {
         if regs.contains(r) {
-            return;
+            return None;
         }
         regs.insert(r);
     }
@@ -153,7 +159,7 @@ pub(crate) fn emit(
             .any(|r| fa.live_in[top].contains(r))
         || !crate::emit::loop_fast::distinct_sites(fa)
     {
-        return;
+        return None;
     }
     // The name is immaterial. Runtime checks the actual closure and its current native entry.
     let mut sinks = module
@@ -161,10 +167,44 @@ pub(crate) fn emit(
         .iter()
         .flatten()
         .filter_map(|f| capture(f).map(|uv| (f.fn_id, uv)));
-    let Some((id, uv)) = sinks.next() else { return };
+    let (id, uv) = sinks.next()?;
     if sinks.next().is_some() {
-        return;
+        return None;
     }
+    Some(Append {
+        recv,
+        array,
+        index,
+        ic,
+        atom,
+        skip,
+        id,
+        uv,
+        call_pc: call.pc,
+    })
+}
+
+pub(crate) fn emit(
+    out: &mut String,
+    helpers: &mut String,
+    module: &PreparedModule<'_>,
+    fa: &FuncAnalysis,
+    top: usize,
+    prefix: &str,
+) {
+    let Some(Append {
+        recv,
+        array,
+        index,
+        ic,
+        skip,
+        id,
+        uv,
+        ..
+    }) = plan(module, fa, top)
+    else {
+        return;
+    };
     if !helpers.contains("#define IBEX_AOT_APPEND_LOOP") {
         helpers.push_str(include_str!("../../ibex-vm/src/dispatch_append_run.h"));
         helpers.push_str(include_str!("append_loop.c"));

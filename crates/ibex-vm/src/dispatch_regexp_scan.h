@@ -3,6 +3,31 @@
  * published until the caller has accepted both the span and its cost. */
 typedef struct { uint32_t index, end, scanned; } RegExpScan;
 
+#if defined(__AARCH64EL__) && defined(__ARM_NEON)
+#include <arm_neon.h>
+/* Skip complete runs of nonmembers (search) or members (whole). The scalar
+ * loop still handles the first stop, including a non-ASCII bailout.
+ * @ref LLP 0003#2 — charge only through the first decisive character. */
+static inline uint32_t ibex_regexp_prefix(
+    const RegExpFastEntry *fe, const uint8_t *bytes, uint32_t len, uint32_t pos, int whole, uint32_t bail
+) {
+    uint8x16_t table = vreinterpretq_u8_u64(vcombine_u64(vcreate_u64(fe->mask_lo), vcreate_u64(fe->mask_hi)));
+    uint8x16_t want = vdupq_n_u8(whole ? 255u : 0u);
+    uint8x16_t high = vdupq_n_u8(bail ? 128u : 0u);
+    for (; len - pos >= 16u; pos += 16u) {
+        uint8x16_t chars = vld1q_u8(bytes + pos);
+        /* Table lookup returns zero for indices >= 16, exactly the bytes outside ASCII. */
+        uint8x16_t masks = vqtbl1q_u8(table, vshrq_n_u8(chars, 3));
+        uint8x16_t bits = vshlq_u8(vdupq_n_u8(1), vreinterpretq_s8_u8(vandq_u8(chars, vdupq_n_u8(7))));
+        uint8x16_t stop = vorrq_u8(veorq_u8(vtstq_u8(masks, bits), want), vtstq_u8(chars, high));
+        /* Each 00/ff lane contributes four bits, low positions first on little endian. */
+        uint64_t lanes = vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(stop), 4)), 0);
+        if (lanes != 0) return pos + (uint32_t)__builtin_ctzll(lanes) / 4u;
+    }
+    return pos;
+}
+#endif
+
 /* One pass over a table of `regexp_automaton.rs`, which describes it. The index holds when the length of a match is known. */
 static inline int ibex_regexp_table(
     const uint16_t *table, const uint8_t *bytes, uint32_t len, uint32_t start, RegExpScan *span
@@ -45,6 +70,9 @@ static inline int ibex_regexp_scan(
         pos = p ? (uint32_t)(p - bytes) : len;
     } else {
         const uint32_t bail = whole ? fe->aux & 2u : fe->aux;
+#if defined(__AARCH64EL__) && defined(__ARM_NEON)
+        if (len - pos >= 16u) pos = ibex_regexp_prefix(fe, bytes, len, pos, whole, bail);
+#endif
         for (; pos < len; ++pos) {
             uint8_t ch = bytes[pos];
             if (ch >= 128u && bail) return -1;

@@ -867,6 +867,7 @@ impl Vm {
         self.state.args_shapes = [0; 17];
         self.state.str_append_ext_id = u32::MAX;
         self.state.str_append_base = core::ptr::null_mut();
+        self.state.str_append_tips = [crate::abi::StrAppendTip { base: core::ptr::null_mut(), ext_id: u32::MAX, ept_handle: 0, used: 0, cap: 0 }; 12];
         self.state.obj_len_slots = [0; 4];
         self.state.ctor_proto_shapes = [0; 4];
         self.state.ctor_proto_slots = [0; 4];

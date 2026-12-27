@@ -1156,4 +1156,25 @@ fn vm_state_tail_fields_match_compiled_c_layout() {
         offset_of!(VmState, fast_ext_mod_id),
         "VmState::fast_ext_mod_id offset C/Rust drift"
     );
+
+    // Compact AOT C compiles without runtime-only feature defines (IBEX_SSA_ABI,
+    // IBEX_RELATIVE_PROOF, IBEX_WANT_DIRECT_DISPATCH, IBEX_HOST_ASYNC_CONTEXT), so
+    // `str_append_tips` must stay at the exact same offset as Rust's VmState.
+    let probe = format!(
+        r#"
+#include <stddef.h>
+#include "dispatch_abi.h"
+int main(void) {{
+    return offsetof(VmState, str_append_tips) == {off} ? 0 : 1;
+}}
+"#,
+        off = offset_of!(VmState, str_append_tips),
+    );
+    let bin = compile_c_probe(&probe, "str_append_tips_offset");
+    let status = Command::new(&bin).status().unwrap();
+    let _ = std::fs::remove_file(bin);
+    assert!(
+        status.success(),
+        "VmState::str_append_tips standalone C vs Rust offset drift"
+    );
 }
