@@ -657,6 +657,14 @@ fn formatter_zone(vm: &mut Vm, this: Value) -> Option<String> {
     name.is_string().then(|| vm.format_value(name))
 }
 
+/// The host gives the offset, or else the formatter has a fixed one.
+fn format_date(f: &DateTimeFormatter, ms: f64, offset: Option<i32>) -> Result<String, String> {
+    match offset {
+        Some(offset) => f.format_with_offset(ms, offset),
+        None => f.format(ms),
+    }
+}
+
 pub(crate) fn format_date_locale(
     vm: &mut Vm,
     ms: f64,
@@ -665,10 +673,9 @@ pub(crate) fn format_date_locale(
 ) -> Result<Value, Value> {
     let (locales, mut opts) = read_args(vm, args, "DateTimeFormat", parse_dtf_options)?;
     #[cfg(feature = "host-time-zone")]
-    let ms = match calendar_zone(vm, &mut opts) {
-        Some(zone) => ms + f64::from(zone.offset_seconds(ms as i64)) * 1000.0,
-        None => ms,
-    };
+    let offset = calendar_zone(vm, &mut opts).map(|zone| zone.offset_seconds(ms as i64));
+    #[cfg(not(feature = "host-time-zone"))]
+    let offset = None;
     let has_any = opts.date_style.is_some()
         || opts.time_style.is_some()
         || opts.year.is_some()
@@ -704,7 +711,7 @@ pub(crate) fn format_date_locale(
     .map_err(|e| intl_err_to_vm(vm, e))?;
     let key = vm.intl_state.insert_dtf(dtf);
     let out = match vm.intl_state.get_or_rebuild_dtf(&key) {
-        Ok(f) => f.format(ms).map_err(|e| vm.make_range_error(&e))?,
+        Ok(f) => format_date(f, ms, offset).map_err(|e| vm.make_range_error(&e))?,
         Err(e) => return Err(intl_err_to_vm(vm, e)),
     };
     let p = vm
@@ -1045,7 +1052,7 @@ pub(crate) fn dispatch_intl(
                 Some(v) => to_number(vm, v)?,
             };
             #[cfg(feature = "host-time-zone")]
-            let ms = if let Some(name) = zone_name {
+            let offset = if let Some(name) = zone_name {
                 let current = vm.host_env.time_zone.as_ref().map(|z| z.current());
                 let zone = current
                     .and_then(|z| {
@@ -1056,12 +1063,14 @@ pub(crate) fn dispatch_intl(
                         }
                     })
                     .ok_or_else(|| vm.make_range_error("Unknown time zone"))?;
-                ms + f64::from(zone.offset_seconds(ms as i64)) * 1000.0
+                Some(zone.offset_seconds(ms as i64))
             } else {
-                ms
+                None
             };
+            #[cfg(not(feature = "host-time-zone"))]
+            let offset = None;
             let s = match vm.intl_state.get_or_rebuild_dtf(&key) {
-                Ok(f) => f.format(ms),
+                Ok(f) => format_date(f, ms, offset),
                 Err(e) => return Err(intl_err_to_vm(vm, e)),
             }
             .map_err(|e| vm.make_range_error(&e))?;

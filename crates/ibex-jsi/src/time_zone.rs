@@ -345,13 +345,21 @@ mod tests {
             "var noon = new Date('2026-07-03T12:00:00Z');
              var time = { hour: 'numeric', minute: 'numeric' };
              var format = timeZone => new Intl.DateTimeFormat('en-GB', { ...time, timeZone }).format(noon);
-             var saved = new Intl.DateTimeFormat('en-GB', time)",
+             var saved = new Intl.DateTimeFormat('en-GB', time);
+             var inNewYork = new Intl.DateTimeFormat('en-GB', { timeZone: 'America/New_York' })",
             &[
                 "saved.resolvedOptions().timeZone === 'Europe/Warsaw'",
                 "saved.format(noon) === '14:00'",
                 "noon.toLocaleTimeString('en-GB') === '14:00:00'",
                 "format('Asia/Kathmandu') === '17:45' && format('asia/kathmandu') === '17:45'",
                 "(() => { try { format('Mars/Olympus') } catch (e) { return e instanceof RangeError } })()",
+                "new Date('9999-12-31T23:59:59.999Z').toLocaleDateString('en-US') === '1/1/10000'",
+                "new Date('9999-12-31T23:59:59.999Z').toLocaleDateString('pl', { year: '2-digit' }) === '00'",
+                "new Date(12000, 6, 1).toLocaleDateString('pl', { dateStyle: 'full' }) === 'sobota, 1 lipca 12000'",
+                // The largest date. Its local time is after the limit, which applies only to UTC.
+                "new Date(8.64e15).toLocaleDateString('en-US') === '9/13/275760'",
+                "new Intl.DateTimeFormat('en-US').format(8.64e15) === '9/13/275760'",
+                "(() => { try { inNewYork.format(8.64e15 + 1) } catch (e) { return e instanceof RangeError } })()",
             ],
         );
         select("America/New_York");

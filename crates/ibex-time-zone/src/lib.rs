@@ -28,8 +28,8 @@ const BLOCK_BITS: u32 = 26;
 /// Keeps offsets west of Greenwich positive.
 const OFFSET_BIAS: i32 = 1 << 20;
 
-/// An instant for Jiff, which holds the years from -9999 to 9999. A `Date` can hold years to 275760.
-/// For those use an earlier year with the same calendar, which repeats every 400 years.
+/// An instant for Jiff, which holds the years from -9999 to 9999. A `Date` holds more years. For
+/// those use a year nearer to 1970 with the same calendar, which repeats every 400 years.
 fn instant(ms: i64) -> Timestamp {
     const CYCLE: i64 = 146_097 * 86_400_000;
     const LIMIT: i64 = 19 * CYCLE;
