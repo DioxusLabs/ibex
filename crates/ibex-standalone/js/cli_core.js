@@ -118,14 +118,15 @@ export function init(host, standalone, buffers, createEvents, createEnvNames) {
     s._readEncoding = options.defaultEncoding == null ? "utf8" : writeEncoding(options.defaultEncoding);
     s._syncRead = !(s instanceof Transform);
     s._encoding = null;
+    // @ref LLP 0019.003#47-node-and-web-streams — every flag that a chunk flips exists from the start.
+    s._reading = s._queuedStream = s._readingMore = s._needReadable = s._emittedReadable = s._didRead = false;
     s._ended = s._paused = s._destroyed = s.closed = false;
     s._readAutoDestroy = options.autoDestroy !== false;
     s._emitClose = options.emitClose !== false;
     if (options.destroy) s._destroy = options.destroy;
-    s.errored = null;
+    s.errored = s.readableFlowing = null;
     s.readable = true;
     s._readableEnded = false;
-    s.readableFlowing = null;
     s.readableLength = 0;
     s._readObjectMode = !!options.objectMode || (s instanceof Duplex && !!options.readableObjectMode);
     s.readableHighWaterMark = waterMark(s, options, "readable", s._readObjectMode);
@@ -548,8 +549,8 @@ export function init(host, standalone, buffers, createEvents, createEnvNames) {
     s._writeObjectMode = !!opts.objectMode || (s instanceof Duplex && !!opts.writableObjectMode);
     s.writableHighWaterMark = waterMark(s, opts, "writable", s._writeObjectMode);
     s.writableEnded = s._writableFinished = s.writableNeedDrain = false;
-    s._writeErrorEmitted = false;
-    s.closed = s._destroyed = false;
+    s._writing = s._writingItem = s._flushingWrites = false;
+    s._writeErrorEmitted = s.closed = s._destroyed = false;
     s.errored = null;
     s._defaultEncoding = opts.defaultEncoding == null ? "utf8" : writeEncoding(opts.defaultEncoding);
     s._decodeStrings = opts.decodeStrings !== false;
@@ -586,8 +587,7 @@ export function init(host, standalone, buffers, createEvents, createEnvNames) {
       });
     };
     if (!s._destroy) return finish(err ?? null);
-    try { s._destroy(err ?? null, finish); }
-    catch (error) { finish(error); }
+    try { s._destroy(err ?? null, finish); } catch (error) { finish(error); }
   }
   function destroyedError(method) {
     return Object.assign(new Error("Cannot call " + method + " after a stream was destroyed"), {code:"ERR_STREAM_DESTROYED"});
