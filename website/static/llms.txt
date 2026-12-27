@@ -22,8 +22,7 @@
 ## Key Benchmarks
 
 - **V8 Benchmark Suite v7 (`v8-v7` / `bench-v8`, Apple M5 Ultra, Clang+Rust PGO, `--max-heap-mb 512`, higher is faster):**
-  - Ibex AOT: **6,882** (#1 JIT-less JS/TS VM)
-  - Ibex interpreter: **6,552** (1.43× V8 `--jitless`, 1.26× Hermes, 2.21× QuickJS)
+  - Ibex interpreter: **6,552** (#1 JS/TS interpreter; 1.43× V8 `--jitless`, 1.26× Hermes, 2.21× QuickJS)
   - Hermes (`hermesc -O`): 5,191
   - V8 JIT-less (`node --jitless`): 4,587
   - JSC JIT-less (`jsc --useJIT=false`): 3,255

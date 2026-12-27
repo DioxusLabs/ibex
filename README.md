@@ -10,7 +10,7 @@ We measure complete applications against Bun and keep optimized C11 as the Ibex
 control. The same verified bytecode must still work with every native entry disabled.
 
 <p align="center">
-  <img src="./docs/images/v8-benchmark.jpg" alt="Ibex V8 Benchmark Suite v7 results across JIT-less JavaScript VMs" width="600" />
+  <img src="./docs/images/v8-benchmark.jpg" alt="Ibex V8 Benchmark Suite v7 results across JavaScript interpreters" width="600" />
 </p>
 
 ## Why Ibex?

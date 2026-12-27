@@ -116,3 +116,17 @@ if ("IntersectionObserver" in window) {
   footerScene.classList.add("has-entered", "is-visible");
   heroMark.classList.add("is-visible");
 }
+
+// The star count stays hidden if GitHub can't be reached or rate limits the visitor.
+async function showStars() {
+  const res = await fetch("https://api.github.com/repos/expo/ibex");
+  if (!res.ok) return;
+  const { stargazers_count: count } = await res.json();
+  if (!Number.isInteger(count)) return;
+  const stars = document.querySelector(".stars");
+  const label = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(count);
+  stars.querySelector(".star-count").textContent = label;
+  stars.title = `${count.toLocaleString("en")} GitHub stars`;
+  stars.hidden = false;
+}
+showStars().catch(() => {});
