@@ -28,6 +28,8 @@ use crate::module_scope::{
 #[derive(Clone, Debug)]
 struct FileSegment {
     display_path: String,
+    /// The entry file itself imports this module.
+    imported_by_entry: bool,
     /// 1-based inclusive starting line in `combined`.
     start_line: u32,
     /// Number of lines occupied by this file in `combined`.
@@ -120,6 +122,19 @@ pub struct LinkedSource {
 }
 
 impl LinkedSource {
+    /// Original file, line and column (1-based) of a byte in `combined`, if the entry file directly imports the
+    /// module that byte belongs to.
+    pub fn locate_in_direct_import(&self, byte: u32) -> Option<(&str, u32, u32)> {
+        let seg = self.segments.iter().find(|s| {
+            s.imported_by_entry && (s.combined_byte_start..s.combined_orig_byte_end).contains(&byte)
+        })?;
+        let local = byte - seg.combined_byte_start;
+        let line = seg.comb_line_starts.partition_point(|&start| start <= local) as u32;
+        let column = local - seg.comb_line_starts[line as usize - 1] + 1;
+        let (line, column) = seg.remap_line_col(line, column);
+        Some((&seg.display_path, line, column))
+    }
+
     /// Remap diagnostics produced on `self.combined` back to original file paths, 1-based lines,
     /// exact columns, and unmangled source identifiers.
     pub fn remap_diagnostics(&self, diags: &mut [Diagnostic]) {
@@ -312,6 +327,8 @@ impl ModuleKey {
 struct ExportEntry {
     has_value: bool,
     has_type: bool,
+    /// Exists only in compiled output (`foo_start` for `function* foo`), not in the source module.
+    compiled_only: bool,
 }
 
 struct PendingImportSpec {
@@ -437,6 +454,21 @@ pub fn link_module_path_with_entry_src(
                     );
                     continue;
                 };
+                // @ref LLP 0020.032#31-importing-a-workflow — Stock Node and `tsc` cannot resolve these names
+                if entry.compiled_only && !unit.display.ends_with(".model.ibx.ts") {
+                    bag.error(
+                        "IBX1017",
+                        sp.span,
+                        format!(
+                            "`{}` exists only in compiled output of `{}`",
+                            sp.imported,
+                            imp.target.display_name()
+                        ),
+                        "Stock Node and `tsc` see only the `function*` in the source module, so this import would fail there.",
+                        "Import the `function*` itself, or drive its steps from a `.model.ibx.ts` file.",
+                    );
+                    continue;
+                }
                 let mangled = format!("{dep_prefix}{}", sp.imported);
                 if sp.is_type_only {
                     if !entry.has_type {
@@ -559,6 +591,12 @@ pub fn link_module_path_with_entry_src(
         return Err(rewrite_diags);
     }
 
+    let entry_imports: HashSet<ModuleKey> = state
+        .order
+        .iter()
+        .filter(|u| u.key == entry_key)
+        .flat_map(|u| u.pending_imports.iter().map(|i| i.target.clone()))
+        .collect();
     let mut combined = String::new();
     let mut segments = Vec::with_capacity(state.order.len());
     let mut cur_line: u32 = 1;
@@ -579,6 +617,7 @@ pub fn link_module_path_with_entry_src(
         };
         segments.push(FileSegment {
             display_path: unit.display.clone(),
+            imported_by_entry: entry_imports.contains(&unit.key),
             start_line: cur_line,
             line_count: orig_line_count,
             combined_byte_start,
@@ -798,6 +837,18 @@ impl LinkState {
                     match decl {
                         Declaration::FunctionDeclaration(f) => {
                             if let Some(id) = &f.id {
+                                // `function* foo` also exports the step functions it lowers to, so a model
+                                // can drive it one effect at a time.
+                                // @ref LLP 0020.022#2-surface-syntax--flat-abi-lowering-post-panel-settled-design — `foo_start`, `foo_next`, `foo_FRAME_BYTES`
+                                if f.generator {
+                                    for suffix in ["_start", "_next", "_FRAME_BYTES"] {
+                                        let entry = exports.entry(format!("{}{suffix}", id.name)).or_default();
+                                        if !entry.has_value {
+                                            entry.has_value = true;
+                                            entry.compiled_only = true;
+                                        }
+                                    }
+                                }
                                 exports
                                     .entry(id.name.as_str().to_owned())
                                     .or_default()

@@ -13,7 +13,8 @@ type State = ViewBundle<{
   readonly config: InOut<Uint8Array>; // hash seed, then 1 for the fast map
 }>;
 
-export function modelInit(s: State, seed: Ranged<i32, 0, 3>, fast: Ranged<i32, 0, 1>): void {
+// With these seeds, both maps have deletes that must move entries across the end of the table.
+export function modelInit(s: State, seed: Ranged<i32, 12, 15>, fast: Ranged<i32, 0, 1>): void {
   requires(s.keys.length === 4 && s.vals.length === 4 && s.states.length === 4);
   requires(s.want.length === 5 && s.config.length === 2);
   s.config[0] = seed;

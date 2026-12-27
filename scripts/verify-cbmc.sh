@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # CBMC Bounded Model Checking runner for `crates/ibex-vm/src/dispatch_abi.h`.
 #
-# Verifies 10 symbolic harnesses directly over the unmodified production C header
+# Verifies 11 symbolic harnesses directly over the unmodified production C header
 # with bounds, pointer, overflow, undefined-shift, and unwinding assertions enabled.
 #
 # @ref LLP 0015#41-t1b-in-cage-attacker-sandbox-model-primary-host-boundary — CBMC C ABI proofs
@@ -60,3 +60,8 @@ done
 
 echo ""
 echo "[verify-cbmc] PASS: $PASSED/${#PROOFS[@]} CBMC proofs verified directly on crates/ibex-vm/src/dispatch_abi.h."
+
+# The ordinary test job has no CBMC and skips these, so they run here.
+# @ref LLP 0020.030#4-what-was-built — `ibex3c --ibx --prove` on the slot pool and planted faults
+echo "[verify-cbmc] Ibex TS model proofs"
+CBMC_BIN="$CBMC_BIN" cargo test --quiet --manifest-path "$ROOT/Cargo.toml" -p ibex-compiler-cli --test ibx_model_more_cli prove

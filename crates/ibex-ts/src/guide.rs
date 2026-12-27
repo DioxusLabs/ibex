@@ -300,6 +300,9 @@ const GUIDE_OVERVIEW: &str = r#"# Ibex TS (v0.20) Quick Authoring Guide (`ibex3c
 - Bootstrap `@ibex/{prelude,std}` for `tsc` & Stock Node: `ibex3c --ibx --init [dir]` (package-manager-safe `.ibex/packages/` when `package.json` exists)
 - Verify + 3-arm differential test (`native` + forced-checked `ibex-vm` + Stock Node): `ibex3c --ibx --test --fast kernel.ibx.ts`
 - Check every call sequence of a small model (`modelInit`, `action*`, `always*` exports; see `std/ibex-ts/pool.model.ibx.ts`): `ibex3c --ibx --model kernel.model.ibx.ts`
+- See what that model overlooks: `--model` lists code it never ran; add `--faults` to break the imported modules in small ways and list the breaks no rule noticed. Worth doing once for each new model. Many misses are harmless
+- If the search ended in `HOLDS WITHIN BOUND`, check every counter value too (needs CBMC): `ibex3c --ibx --prove kernel.model.ibx.ts`
+- Model a `function*` workflow through lost replies and crashes: see `examples/checkout.model.ibx.ts`. Only a `.model.ibx.ts` file may import `foo_start`, `foo_next` and `foo_FRAME_BYTES`
 - Zero-glue 1-language app integration: `import { fn } from "./kernel.ibx.ts"` directly in `app.ts` and build with `ibex build --aot app.ts -o app` (`IBEX_SEAM_STRICT=1` enforces 0 native declines)
 - Query stdlib signatures + `requires`/`ensures`: `ibex3c --ibx --guide std` or `--guide std/<mod>`
 - Compact prelude summary (prefer over 425-line `--ibx-prelude`): `ibex3c --ibx --guide prelude`

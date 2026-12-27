@@ -6,6 +6,7 @@
 //!
 //! @ref LLP 0020.029#3-design — naming convention, exact states and verdicts
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::Read as _;
 use std::path::Path;
@@ -15,8 +16,8 @@ use std::time::{Duration, Instant};
 use ibex_ts::ir::{BinOp, ContractKind, Expr, ExprKind, Function, LocalId, Stmt};
 use ibex_ts::types::{TaKind, Ty};
 use ibex_ts::{
-    CEmitOptions, ContractMode, Module, check_and_certify_path_with_report, compile_c_to_binary,
-    emit_c, format_diagnostics_human,
+    CEmitOptions, ContractMode, LinkedSource, Module, check_and_certify_linked, compile_c_to_binary,
+    emit_c, format_diagnostics_human, link_module_path, strip_ibxm_prefix,
 };
 
 use crate::ibx_test::create_private_temp_dir;
@@ -28,35 +29,154 @@ const TIME_LIMIT: Duration = Duration::from_secs(60);
 const MAX_COMBINATIONS: u64 = 1 << 20;
 const MAX_FUNCTIONS: usize = 1 << 12;
 
+/// What one search may use. Going over either limit makes it `INCOMPLETE`.
+#[derive(Clone, Copy)]
+pub(crate) struct Limits {
+    pub time: Duration,
+    pub state_mib: u32,
+}
+
+pub(crate) const FULL: Limits = Limits { time: TIME_LIMIT, state_mib: 2048 };
+
+/// A model that compiled, and what its search found.
+pub(crate) struct Searched {
+    pub linked: LinkedSource,
+    pub module: Module,
+    pub report: String,
+    /// 0 holds, 1 violated, 3 incomplete.
+    pub code: u8,
+    /// For each marked statement, by byte offset in `linked.combined`: did it run?
+    pub ran: BTreeMap<u32, bool>,
+}
+
 pub fn run_ibx_model(path: &Path) -> ExitCode {
-    let checked = match check_and_certify_path_with_report(path, false) {
-        Ok(c) => c,
-        Err((diags, _)) => {
-            eprintln!("{}", format_diagnostics_human(&diags));
-            return ExitCode::from(2);
+    match search_model(path) {
+        Ok(s) => {
+            print!("{}: {}", path.display(), s.report);
+            if s.code != 1 {
+                print!("{}", never_ran(&s));
+            }
+            ExitCode::from(s.code)
         }
-    };
-    let outcome = emit_search(&checked.module).and_then(|c| run_search(&c));
-    match outcome {
-        Ok((report, code)) => {
-            print!("{}: {report}", path.display());
-            ExitCode::from(code)
-        }
-        Err(e) => {
-            eprintln!("ibex3c --ibx --model: {}: {e}", path.display());
-            ExitCode::from(2)
-        }
+        Err(e) => unusable(path, "--model", &e),
     }
 }
 
-struct Buffer {
-    name: String,
-    kind: TaKind,
-    len: i32,
+pub(crate) fn unusable(path: &Path, flag: &str, why: &str) -> ExitCode {
+    eprintln!("ibex3c --ibx {flag}: {}: {why}", path.display());
+    ExitCode::from(2)
 }
 
-/// Compiled model, call tables and search, as one C file.
-fn emit_search(module: &Module) -> Result<String, String> {
+pub(crate) fn search_model(path: &Path) -> Result<Searched, String> {
+    let linked = link_module_path(path).map_err(|d| format_diagnostics_human(&d))?;
+    let checked = check_and_certify_linked(&linked, false).map_err(|d| format_diagnostics_human(&d))?;
+    let model = Compiled::new(&checked.module, linked.combined.len())?;
+    let (report, code) = run_search(&model.search_c(FULL), FULL)?;
+    let (report, idle) = report.split_once("@never").unwrap_or((&report, ""));
+    let mut ran: BTreeMap<u32, bool> = model.marks.iter().map(|&m| (m, true)).collect();
+    ran.extend(idle.split_whitespace().filter_map(|n| n.parse().ok()).map(|n: u32| (n, false)));
+    Ok(Searched { report: report.to_owned(), code, ran, linked, module: checked.module })
+}
+
+/// `file` relative to the working directory when it is inside it.
+pub(crate) fn shorten<'f>(file: &'f str, here: &Path) -> &'f str {
+    Path::new(file).strip_prefix(here).ok().and_then(Path::to_str).unwrap_or(file)
+}
+
+/// Statements of directly imported modules that no call reached, as line ranges per function.
+///
+/// @ref LLP 0020.031#31-code-that-never-ran — reported after the verdict, never part of it
+fn never_ran(s: &Searched) -> String {
+    let mut starts: Vec<(u32, &str)> = s.module.functions.iter().map(|f| (f.span, f.name.as_str())).collect();
+    starts.sort_unstable();
+    let here = std::env::current_dir().unwrap_or_default();
+    let mut out = String::new();
+    let mut current = None;
+    let mut open = false; // the previous statement did not run either
+    let mut last = 0;
+    for (&at, &ran) in &s.ran {
+        let Some((file, line, _)) = s.linked.locate_in_direct_import(at) else {
+            continue;
+        };
+        let owner = starts.partition_point(|&(start, _)| start <= at);
+        if current != Some(owner) {
+            open = false;
+        }
+        if ran {
+            open = false;
+            continue;
+        }
+        if current != Some(owner) {
+            let name = owner.checked_sub(1).map_or("?", |i| strip_ibxm_prefix(starts[i].1));
+            let end = if current.is_some() { "\n" } else { "" };
+            let _ = write!(out, "{end}  never ran: {name} in {}, line {line}", shorten(file, &here));
+            current = Some(owner);
+        } else if open {
+            // Extend the range in place: drop the old end if there was one.
+            let from = out.rfind([' ', '-']).unwrap_or(0);
+            if out[from..].starts_with('-') {
+                out.truncate(from);
+            }
+            if line != last {
+                let _ = write!(out, "-{line}");
+            }
+        } else if line != last {
+            let _ = write!(out, ", {line}");
+        }
+        open = true;
+        last = line;
+    }
+    if current.is_some() {
+        out.push('\n');
+    }
+    out
+}
+
+pub(crate) struct Buffer {
+    pub name: String,
+    pub kind: TaKind,
+    pub len: i32,
+}
+
+pub(crate) struct Input {
+    pub name: String,
+    pub lo: i128,
+    pub count: u64,
+    pub is_bool: bool,
+}
+
+/// A checked model as C: the compiled module, then `State`, `print_buffers`, one `call<k>` per export
+/// and the `FNS` table.
+pub(crate) struct Compiled {
+    pub c: String,
+    pub state: Vec<Buffer>,
+    /// Name and inputs of each export: `modelInit`, `modelBound` if there is one, actions, rules.
+    pub fns: Vec<(String, Vec<Input>)>,
+    pub first_action: usize,
+    pub first_always: usize,
+    marks: Vec<u32>,
+}
+
+impl Compiled {
+    /// `mark_bytes` is the source length if statements should be marked as they run, or 0.
+    pub fn new(module: &Module, mark_bytes: usize) -> Result<Self, String> {
+        compile_model(module, mark_bytes)
+    }
+
+    pub fn search_c(&self, limits: Limits) -> String {
+        let marks: Vec<String> = self.marks.iter().map(u32::to_string).collect();
+        format!(
+            "{}\n#define MAX_BYTES ((size_t){} << 20)\n#define MARK_COUNT {}\nstatic const uint32_t MARKS[] = {{{}}};\n{}\n{SEARCH_C}",
+            self.c,
+            limits.state_mib,
+            marks.len(),
+            if marks.is_empty() { "0".to_owned() } else { marks.join(",") },
+            if marks.is_empty() { "static uint8_t ibx_ran[1];" } else { "" },
+        )
+    }
+}
+
+fn compile_model(module: &Module, mark_bytes: usize) -> Result<Compiled, String> {
     let (mut inits, mut bounds, mut actions, mut always) = (vec![], vec![], vec![], vec![]);
     for f in module.functions.iter().filter(|f| f.exported) {
         match f.name.as_str() {
@@ -91,8 +211,20 @@ fn emit_search(module: &Module) -> Result<String, String> {
         fast_build: true,
         ubsan: false,
         contracts: ContractMode::Check,
+        mark_statements: mark_bytes > 0,
     };
-    let mut c = emit_c(module, &opts);
+    let mut c = String::new();
+    if mark_bytes > 0 {
+        let _ = writeln!(c, "#include <stdint.h>\nstatic uint8_t ibx_ran[{mark_bytes}];");
+    }
+    c.push_str(&emit_c(module, &opts));
+    let mut marks: Vec<u32> = c
+        .split("ibx_ran[")
+        .skip(2)
+        .filter_map(|rest| rest.split_once("] = 1;")?.0.parse().ok())
+        .collect();
+    marks.sort_unstable();
+    marks.dedup();
     c.push_str("\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n\ntypedef struct {\n");
     for (i, b) in state.iter().enumerate() {
         let _ = writeln!(c, "    {} b{i}[{}];", b.kind.c_elem(), b.len);
@@ -113,12 +245,13 @@ fn emit_search(module: &Module) -> Result<String, String> {
 
     let mut table = String::new();
     let mut max_args = 1;
+    let mut checked = Vec::new();
     for (k, f) in fns.iter().enumerate() {
         let inputs = check_signature(f, k, first_action, first_always, &state)?;
         max_args = max_args.max(inputs.len());
         let mut combinations = 1u64;
         let _ = write!(c, "static const Arg args{k}[] = {{");
-        for (name, lo, count, is_bool) in &inputs {
+        for Input { name, lo, count, is_bool } in &inputs {
             combinations = combinations.saturating_mul(*count);
             let _ = write!(c, "{{\"{name}\", {lo}, {count}u, {}}}, ", u8::from(*is_bool));
         }
@@ -152,14 +285,15 @@ fn emit_search(module: &Module) -> Result<String, String> {
             f.name,
             inputs.len()
         );
+        checked.push((f.name.clone(), inputs));
     }
     let _ = write!(
         c,
-        "\nstatic const Fn FNS[] = {{\n{table}}};\n#define FN_COUNT {}\n#define HAS_BOUND {}\n#define FIRST_ACTION {first_action}\n#define FIRST_ALWAYS {first_always}\n#define MAX_ARGS {max_args}\n\n{SEARCH_C}",
+        "\nstatic const Fn FNS[] = {{\n{table}}};\n#define FN_COUNT {}\n#define HAS_BOUND {}\n#define FIRST_ACTION {first_action}\n#define FIRST_ALWAYS {first_always}\n#define MAX_ARGS {max_args}\n",
         fns.len(),
         first_action - 1
     );
-    Ok(c)
+    Ok(Compiled { c, state, fns: checked, first_action, first_always, marks })
 }
 
 /// The state is `modelInit`'s leading buffers; its `requires(buf.length === N)` fix their sizes.
@@ -220,14 +354,14 @@ fn param_name(f: &Function, idx: usize) -> String {
     f.locals[f.params[idx].0 as usize].name.clone()
 }
 
-/// Check one function against the convention and return its inputs as `(name, lowest, count, is_bool)`.
+/// Check one function against the convention and return its inputs.
 fn check_signature(
     f: &Function,
     k: usize,
     first_action: usize,
     first_always: usize,
     state: &[Buffer],
-) -> Result<Vec<(String, i128, u64, bool)>, String> {
+) -> Result<Vec<Input>, String> {
     let is_action = (first_action..first_always).contains(&k);
     let same_state = f.params.len() >= state.len()
         && state.iter().enumerate().all(|(i, b)| {
@@ -264,13 +398,13 @@ fn check_signature(
             }
         };
         let count = u64::try_from(hi - lo + 1).unwrap_or(0).min(MAX_COMBINATIONS + 1);
-        inputs.push((param_name(f, i), lo, count, local.ty == Ty::Bool));
+        inputs.push(Input { name: param_name(f, i), lo, count, is_bool: local.ty == Ty::Bool });
     }
     Ok(inputs)
 }
 
 /// Compile and run the search. Returns its report and exit code: 0 holds, 1 violated, 3 incomplete.
-fn run_search(c: &str) -> Result<(String, u8), String> {
+pub(crate) fn run_search(c: &str, limits: Limits) -> Result<(String, u8), String> {
     let dir = create_private_temp_dir("ibx_model")?;
     let bin = dir.path().join("search");
     let opts = CEmitOptions { emit_main: false, fast_build: true, ..CEmitOptions::default() };
@@ -290,7 +424,7 @@ fn run_search(c: &str) -> Result<(String, u8), String> {
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
             break Some(status);
         }
-        if started.elapsed() > TIME_LIMIT {
+        if started.elapsed() > limits.time {
             let _ = child.kill();
             let _ = child.wait();
             break None;
@@ -302,7 +436,7 @@ fn run_search(c: &str) -> Result<(String, u8), String> {
         .map_err(|_| "reading the search output failed".to_owned())?
         .map_err(|e| e.to_string())?;
     match status {
-        None => Ok((format!("INCOMPLETE: stopped after {} s\n", TIME_LIMIT.as_secs()), 3)),
+        None => Ok((format!("INCOMPLETE: stopped after {} s\n", limits.time.as_secs()), 3)),
         Some(s) => match s.code() {
             Some(code @ (0 | 1 | 3)) => Ok((report, code as u8)),
             _ => Err(format!("the search stopped unexpectedly ({s})")),

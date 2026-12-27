@@ -1134,3 +1134,29 @@ pub enum Stmt {
         span: u32,
     },
 }
+
+impl Stmt {
+    /// Byte offset of the statement in the source.
+    pub fn span(&self) -> u32 {
+        match self {
+            Stmt::ForCounted(c) => c.span,
+            Stmt::Let { span, .. }
+            | Stmt::Assign { span, .. }
+            | Stmt::IndexAssign { span, .. }
+            | Stmt::BinaryWrite { span, .. }
+            | Stmt::SimdStore { span, .. }
+            | Stmt::Sha256CompressBlock { span, .. }
+            | Stmt::If { span, .. }
+            | Stmt::While { span, .. }
+            | Stmt::SwitchUnion { span, .. }
+            | Stmt::SwitchInt { span, .. }
+            | Stmt::Return { span, .. }
+            | Stmt::Break { span }
+            | Stmt::Continue { span }
+            | Stmt::ExprStmt { span, .. }
+            | Stmt::Print { span, .. }
+            | Stmt::Contract { span, .. }
+            | Stmt::Fail { span, .. } => *span,
+        }
+    }
+}

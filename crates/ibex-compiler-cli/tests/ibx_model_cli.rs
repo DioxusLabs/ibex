@@ -5,13 +5,16 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 fn std_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std/ibex-ts")
 }
 
 fn fresh_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ibx_model_{tag}_{}", std::process::id()));
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("ibx_model_{tag}_{}_{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("mkdir tmp");
     dir
@@ -59,25 +62,21 @@ fn pool_model_holds() {
 
 #[test]
 fn map_model_holds() {
-    holds("map", "HOLDS: 108696 states from 8 starts");
+    holds("map", "HOLDS: 113960 states from 8 starts");
 }
 
 #[test]
 fn pool_map_model_holds() {
-    holds("pool-map", "HOLDS: 15864 states from 8 starts");
+    holds("pool-map", "HOLDS: 25488 states from 8 starts");
 }
 
 /// The bug that motivated the RFC: a worn-out slot on the free stack blocks every other slot.
 #[test]
 fn pool_model_finds_the_worn_out_slot() {
     let out = catches("pool", "pool", "if (curGen >= 2147483645) {", 0, "if (curGen >= 2147483646) {");
-    assert!(out.contains("VIOLATED: allocation failed with a usable slot left"), "{out}");
+    assert!(out.contains("VIOLATED: alwaysWellFormed returned false"), "{out}");
     let calls: Vec<&str> = out.lines().filter(|l| l.ends_with(')')).map(str::trim).collect();
-    assert_eq!(
-        calls,
-        ["modelInit(start=1)", "actionAlloc()", "actionFree(i=0, old=false)", "actionAlloc()"],
-        "{out}"
-    );
+    assert_eq!(calls, ["modelInit(start=1)", "actionAlloc()", "actionFree(i=0, old=false)"], "{out}");
 }
 
 #[test]
@@ -88,6 +87,12 @@ fn map_model_finds_a_broken_delete() {
 #[test]
 fn map_model_finds_a_broken_fast_delete() {
     catches("map", "map", "if (dHole < dCur) {", 1, "if (dHole > dCur) {");
+}
+
+/// Found by `--faults`: with other seeds, no delete in the fast map had to wrap around.
+#[test]
+fn map_model_finds_a_fast_delete_that_stops_at_the_end() {
+    catches("map", "map", "            cur = 0;", 1, "            ;");
 }
 
 #[test]

@@ -16,12 +16,13 @@ type State = ViewBundle<{
   readonly seed: InOut<Uint8Array>;
 }>;
 
-// Spans 0 to 3 are "", "a", "aa" and "ab". Span 4 is the other "a".
+// Spans 0 to 3 are "", "a", "aa" and "ab". Span 4 is the other "a" and span 5 is "" at the end of the
+// text. Spans 6 to 8 are not inside the text.
 function spanStart(i: i32): i32 {
-  return i >= 3 ? 1 : 0;
+  return i === 7 ? -1 : i === 5 ? 3 : i === 6 ? 2 : i === 3 || i === 4 ? 1 : 0;
 }
 function spanLength(i: i32): i32 {
-  return i === 0 ? 0 : i === 1 || i === 4 ? 1 : 2;
+  return i === 8 ? -1 : i === 0 || i === 5 ? 0 : i === 1 || i === 4 || i === 7 ? 1 : 2;
 }
 
 export function modelInit(s: State, seed: Ranged<i32, 0, 7>): void {
@@ -33,9 +34,9 @@ export function modelInit(s: State, seed: Ranged<i32, 0, 7>): void {
   s.seed[0] = seed;
 }
 
-export function actionInsert(s: State, span: Ranged<i32, 0, 4>, v: Ranged<i32, 1, 2>): boolean {
+export function actionInsert(s: State, span: Ranged<i32, 0, 8>, v: Ranged<i32, 1, 2>): boolean {
   const seed: u32 = u32(s.seed[0]);
-  const k: i32 = span === 4 ? 1 : span;
+  const k: i32 = span === 4 ? 1 : span >= 5 ? 0 : span;
   let used: i32 = 0;
   for (let i: i32 = 0; i < 4; i++) {
     if (s.want[i] !== 0) used = used + 1;
@@ -43,7 +44,7 @@ export function actionInsert(s: State, span: Ranged<i32, 0, 4>, v: Ranged<i32, 1
   const at: i32 = poolMapInsert(
     s.offs, s.lens, s.hashes, s.vals, s.states, s.text, spanStart(span), spanLength(span), v, seed, u32(7),
   );
-  const fits: boolean = s.want[k] !== 0 || used < 3;
+  const fits: boolean = span <= 5 && (s.want[k] !== 0 || used < 3);
   if ((at >= 0) !== fits) fail(1, "insert was wrong about whether the key fits");
   if (at < 0) return false;
   s.want[k] = v;
@@ -66,11 +67,14 @@ export function actionDelete(s: State, k: Ranged<i32, 0, 3>): boolean {
 
 export function alwaysMatchesReference(s: State): boolean {
   const seed: u32 = u32(s.seed[0]);
-  for (let k: i32 = 0; k < 4; k++) {
+  for (let i: i32 = 0; i < 9; i++) {
     const at: i32 = poolMapFindRange(
-      s.offs, s.lens, s.hashes, s.states, s.text, s.text, spanStart(k), spanStart(k) + spanLength(k), seed, u32(7),
+      s.offs, s.lens, s.hashes, s.states, s.text, s.text, spanStart(i), spanStart(i) + spanLength(i), seed, u32(7),
     );
-    if (at < 0) {
+    const k: i32 = i === 4 ? 1 : i === 5 ? 0 : i;
+    if (k > 3) {
+      if (at !== -1) return false;
+    } else if (at < 0) {
       if (s.want[k] !== 0) return false;
     } else if (s.vals[at] !== s.want[k]) return false;
   }

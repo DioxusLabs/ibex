@@ -296,6 +296,7 @@ pub fn emit_wasm_c(pruned: &Module, opts: &WasmEmitOptions) -> String {
         fast_build: false,
         ubsan: false,
         contracts: opts.contracts,
+        mark_statements: false,
     };
     out.push_str(&emit_c(pruned, &c_opts));
     out.push_str(WASM_ARENA_RT_C);

@@ -383,6 +383,7 @@ fn run_native_arm(
         fast_build: opts.fast_build,
         ubsan: opts.ubsan,
         contracts: opts.contracts,
+        mark_statements: false,
     };
     let mut c_src = emit_c(module, &c_opts);
     c_src.push_str("\n#include <stdio.h>\n#include <inttypes.h>\n");

@@ -81,3 +81,30 @@ export function modelBound(s: State): boolean {
   }
   return true;
 }
+
+// What a pool built only by these calls looks like. `--prove` needs it to rule out impossible states.
+export function alwaysWellFormed(s: State): boolean {
+  const fresh: i32 = s.counts[0];
+  const top: i32 = s.counts[1];
+  if (fresh < 0 || fresh > 3 || top < 0 || top > fresh) return false;
+  for (let i: i32 = 0; i < 3; i++) {
+    let onStack: i32 = 0;
+    for (let j: i32 = 0; j < top; j++) {
+      if (s.free[j] === i) onStack = onStack + 1;
+    }
+    const gen: i32 = s.gens[i];
+    const inUse: boolean = s.owned[i] !== 0;
+    if (i >= fresh && (gen !== 0 || inUse || s.held[i] !== 0)) return false;
+    if (gen < 0 || gen > 2147483646 || (gen & 1) !== (inUse ? 1 : 0)) return false;
+    // Free slots are on the stack exactly once, unless they are fresh or worn out.
+    const reusable: boolean = i < fresh && !inUse && gen < 2147483646;
+    if (onStack !== (reusable ? 1 : 0)) return false;
+    // Handles are odd and only get newer.
+    if (s.held[i] < 0 || s.held[i] > gen || s.stale[i] < 0 || s.stale[i] > s.held[i]) return false;
+    if (s.stale[i] === s.held[i] && s.held[i] !== 0) return false;
+  }
+  for (let j: i32 = 0; j < top; j++) {
+    if (s.free[j] < 0 || s.free[j] >= 3) return false;
+  }
+  return true;
+}

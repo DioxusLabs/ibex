@@ -556,6 +556,7 @@ export function benchMain(): i32 {
         fast_build: false,
         ubsan: true,
         contracts: ContractMode::Boundary,
+        mark_statements: false,
     };
     let c_src = emit_c(&checked.module, &ubsan_opts);
     // Confirm the backing arrays are hoisted to function scope (not inside `if (flag)` block) and memset at Let!

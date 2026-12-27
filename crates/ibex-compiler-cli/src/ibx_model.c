@@ -1,11 +1,10 @@
 /* Fixed half of the `ibex3c --ibx --model` search. `ibx_model.rs` emits the model's compiled C,
- * then `State`, `print_buffers`, the `FNS` table and its counts, then this file.
+ * then `State`, `print_buffers`, the `FNS` table and its counts, `MAX_BYTES`, `MARKS`, then this file.
  *
  * Breadth-first over whole states, so the first violation found has the fewest possible steps.
  * States are compared byte for byte; the hash only picks a table slot. */
 
 #define NO_PARENT UINT32_MAX
-#define MAX_BYTES ((size_t)2 << 30)
 
 static State *states;
 static uint32_t *parents, *vias, *table;
@@ -103,6 +102,14 @@ static int visit(const State *next, uint32_t parent, uint32_t via) {
     return 0;
 }
 
+/* Read back by `ibx_model.rs`; not shown as is. */
+static void print_never_ran(void) {
+    printf("@never");
+    for (uint32_t i = 0; i < MARK_COUNT; i++) {
+        if (!ibx_ran[MARKS[i]]) printf(" %u", MARKS[i]);
+    }
+}
+
 int main(void) {
     static State next;
     int64_t args[MAX_ARGS];
@@ -163,11 +170,15 @@ int main(void) {
         printf("INCOMPLETE: %s never returned true, so this search says nothing about it\n", FNS[f].label);
         idle = 1;
     }
-    if (idle) return 3;
+    if (idle) {
+        print_never_ran();
+        return 3;
+    }
     printf(cut ? "HOLDS WITHIN BOUND" : "HOLDS");
     printf(": %u states from %u start%s, %llu calls", count, starts, starts == 1 ? "" : "s",
            (unsigned long long)calls);
     if (cut) printf(", %llu states outside modelBound not expanded", (unsigned long long)cut);
     printf("\n");
+    print_never_ran();
     return 0;
 }
