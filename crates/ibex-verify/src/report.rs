@@ -188,7 +188,10 @@ pub struct VerifyReport {
     pub trials_run: u64,
     pub fuel_spent: u64,
     pub journal_digest: String,
+    /// No error findings, and the check covered everything it set out to.
     pub passed: bool,
+    /// `false` when a search stopped at its limit with cases still untried.
+    pub complete: bool,
     pub findings: Vec<Finding>,
 }
 
@@ -212,12 +215,22 @@ impl VerifyReport {
             fuel_spent,
             journal_digest,
             passed,
+            complete: true,
             findings,
         }
     }
 
+    /// Record that the search stopped before trying every case, so the report cannot pass.
+    ///
+    /// @ref LLP 0018.002#22-systematic-legal-host-schedule-exploration-cratesibex-verifysrcsimrs — a search cut short is INCOMPLETE
+    pub fn stopped_early(mut self) -> Self {
+        self.complete = false;
+        self.passed = false;
+        self
+    }
+
     pub fn has_errors(&self) -> bool {
-        !self.passed
+        self.findings.iter().any(|f| f.severity == Severity::Error)
     }
 
     pub fn to_json(&self) -> JsonValue {
@@ -248,6 +261,7 @@ impl VerifyReport {
             JsonValue::String(self.journal_digest.clone()),
         );
         map.insert("passed".into(), JsonValue::Bool(self.passed));
+        map.insert("complete".into(), JsonValue::Bool(self.complete));
         map.insert(
             "findings".into(),
             JsonValue::Array(self.findings.iter().map(Finding::to_json).collect()),

@@ -87,6 +87,9 @@ impl Default for ScheduleExploreConfig {
 #[derive(Clone, Debug)]
 pub struct ScheduleExploreReport {
     pub schedules_explored: usize,
+    /// `true` when an exhaustive search stopped at `max_schedules` with orders still untried, so
+    /// having no findings does not mean every order passed.
+    pub stopped_at_limit: bool,
     pub total_fuel: u64,
     pub minimal_script: Option<HostScript>,
     pub findings: Vec<Finding>,
@@ -378,6 +381,7 @@ impl HostScheduleExplorer {
         invariant: Option<ScheduleInvariantFn<'_>>,
     ) -> Result<ScheduleExploreReport, String> {
         let mut explored = 0usize;
+        let mut stopped_at_limit = false;
         let mut total_fuel = 0u64;
 
         let eval_record = |rec: &TurnRecord| -> Vec<Finding> {
@@ -423,6 +427,7 @@ impl HostScheduleExplorer {
 
                 while let Some(prefix) = frontier.pop_front() {
                     if explored >= cfg.max_schedules {
+                        stopped_at_limit = true;
                         break;
                     }
                     let mut policy = DecisionTreePolicy::new(prefix.clone());
@@ -519,6 +524,7 @@ impl HostScheduleExplorer {
             }
             return Ok(ScheduleExploreReport {
                 schedules_explored: explored,
+                stopped_at_limit,
                 total_fuel,
                 minimal_script: Some(script),
                 findings,
@@ -527,6 +533,7 @@ impl HostScheduleExplorer {
 
         Ok(ScheduleExploreReport {
             schedules_explored: explored,
+            stopped_at_limit,
             total_fuel,
             minimal_script: None,
             findings: Vec::new(),
