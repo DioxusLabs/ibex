@@ -1,8 +1,40 @@
 //! @ref LLP 0019.003#6-source-loader — on a cache miss, non-strict CommonJS
 //! ignores a false [[Set]] result. Every other store takes the same cache path
 //! as strict code. No flags in IBC and no change to host writes.
+//! Classic scripts and functions made from text follow the same rules, but the
+//! compiler already knows their strictness and names it with `SloppySet`.
 use super::*;
 
+/// An assignment by non-strict code that was compiled as a classic script.
+pub(crate) fn generated(vm: &mut Vm, obj: Value, key: Value, val: Value) -> i32 {
+    if let Err(status) = loose(vm, obj, key, val) {
+        return status;
+    }
+    // Only plain objects have a cache by name. Give `array.length = n` the short way.
+    // SAFETY: a value tagged as an object points at a live cell.
+    let plain = |p| unsafe { (*(vm.heap.ptr_to_raw(p) as *const CellHeader)).kind() } == Some(CellKind::Object);
+    if !key.is_string() || !obj.is_object() || obj.as_ptr().is_some_and(plain) {
+        return put_by_val(vm, obj, key, val, false);
+    }
+    // SAFETY: the key is a live string.
+    let atom = unsafe { vm.roots.atoms.intern_heap_string(&vm.heap, key.as_ptr().unwrap()) };
+    let result = if vm.roots.atoms.is_oom() {
+        Err(vm.make_range_error("Out of memory"))
+    } else {
+        crate::object::set_property(vm, obj, atom, val, None, false)
+    };
+    match result {
+        Ok(()) => 0,
+        Err(exc) => {
+            if vm.state.status != DISPATCH_OOM {
+                set_throw(vm, exc);
+            }
+            1
+        }
+    }
+}
+
+#[cfg(feature = "host-source-text")]
 pub(crate) fn sloppy(vm: &Vm) -> bool {
     // SAFETY: the interpreter publishes its current frame on entry to a slow path.
     let Some(frame) = (unsafe { vm.state.fp.as_ref() }) else {
@@ -36,6 +68,7 @@ fn cached(vm: &Vm, obj: Value) -> bool {
 }
 
 /// Whether a false result throws, or the status of an assignment made here.
+#[cfg(feature = "host-source-text")]
 pub(super) fn by_id(vm: &mut Vm, obj: Value, atom: u32, val: Value) -> Result<bool, i32> {
     if !sloppy(vm) {
         return Ok(true);
@@ -46,10 +79,16 @@ pub(super) fn by_id(vm: &mut Vm, obj: Value, atom: u32, val: Value) -> Result<bo
     Err(assign(vm, obj, Key::Atom(atom), val))
 }
 
+#[cfg(feature = "host-source-text")]
 pub(super) fn by_value(vm: &mut Vm, obj: Value, key: Value, val: Value) -> Result<bool, i32> {
     if !sloppy(vm) {
         return Ok(true);
     }
+    loose(vm, obj, key, val).map(|()| false)
+}
+
+/// Ok when the ordinary setter follows, or the status of an assignment made here.
+fn loose(vm: &mut Vm, obj: Value, key: Value, val: Value) -> Result<(), i32> {
     let indexed = |vm: &Vm| {
         let ptr = obj.as_ptr().unwrap();
         // SAFETY: the receiver is live.
@@ -57,12 +96,13 @@ pub(super) fn by_value(vm: &mut Vm, obj: Value, key: Value, val: Value) -> Resul
         kind == Some(CellKind::TypedArray) && value_to_array_index(vm, key).is_some()
     };
     if cached(vm, obj) || indexed(vm) {
-        return Ok(false);
+        return Ok(());
     }
     Err(assign(vm, obj, Key::Computed(key), val))
 }
 
 enum Key {
+    #[cfg(feature = "host-source-text")]
     Atom(u32),
     Computed(Value),
 }
@@ -74,6 +114,7 @@ fn assign(vm: &mut Vm, obj: Value, key: Key, val: Value) -> i32 {
     let result = (|| {
         let k = match key {
             Key::Computed(k) => k,
+            #[cfg(feature = "host-source-text")]
             Key::Atom(atom) => crate::proxy::key_val_from_atom(scope.vm(), atom)?,
         };
         let k = scope.root(k);

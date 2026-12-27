@@ -93,37 +93,26 @@ fn invalidate_global_mega_get(vm: &mut Vm) {
     vm.invalidate_dict_caches_for_shape(sh);
 }
 
-pub(crate) fn sloppy_set_fast(
-    vm: &mut Vm,
-    receiver: Value,
-    key: Value,
-    value: Value,
-) -> Result<(), Value> {
+pub(crate) fn sloppy_set(vm: &mut Vm, receiver: Value, key: Value, value: Value) -> i32 {
     if receiver.is_object() && key.is_string() {
         let ptr = receiver.as_ptr().unwrap();
-        let atom = unsafe {
-            vm.roots
-                .atoms
-                .intern_heap_string(&vm.heap, key.as_ptr().unwrap())
-        };
-        if vm.roots.atoms.is_oom() {
-            return Err(vm.make_range_error("Out of memory"));
-        }
         if let Some(hooks) = crate::proxy::host_proxy_hooks(vm, ptr) {
-            let _ = crate::proxy::call_host_set(vm, hooks, ptr, atom, value, receiver)?;
-            return Ok(());
+            let atom = unsafe { vm.roots.atoms.intern_heap_string(&vm.heap, key.as_ptr().unwrap()) };
+            let res = if vm.roots.atoms.is_oom() {
+                Err(vm.make_range_error("Out of memory"))
+            } else {
+                crate::proxy::call_host_set(vm, hooks, ptr, atom, value, receiver)
+            };
+            return match res {
+                Ok(_) => 0,
+                Err(exc) => {
+                    vm.record_throw(exc);
+                    1
+                }
+            };
         }
-        object::set_property(vm, receiver, atom, value, None, false)?;
-        return Ok(());
     }
-    let mut scope = vm.root_scope();
-    let h_recv = scope.root(receiver);
-    let h_val = scope.root(value);
-    let atom = crate::es2024_wave2::to_property_key_atom(scope.vm(), key)?;
-    let recv_live = scope.get(h_recv);
-    let val_live = scope.get(h_val);
-    object::set_property(scope.vm(), recv_live, atom, val_live, None, false)?;
-    Ok(())
+    crate::slow::put_generated(vm, receiver, key, value)
 }
 
 // GlobalDeclarationInstantiation validates the complete declaration list
@@ -207,8 +196,10 @@ fn declare(vm: &mut Vm, source: Value) -> Result<Value, Value> {
 pub(crate) fn dispatch(vm: &mut Vm, id: BuiltinId, args: &[Value]) -> Result<Value, Value> {
     use BuiltinId::*;
     if let (SloppySet, &[receiver, key, value]) = (id, args) {
-        sloppy_set_fast(vm, receiver, key, value)?;
-        return Ok(Value::UNDEFINED);
+        return match sloppy_set(vm, receiver, key, value) {
+            0 => Ok(Value::UNDEFINED),
+            _ => Err(vm.state.exception),
+        };
     }
     let Some(&key) = args.first().filter(|v| v.is_string()) else {
         return Err(vm.make_type_error("expected a string binding name"));
