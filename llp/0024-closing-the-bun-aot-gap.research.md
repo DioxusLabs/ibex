@@ -856,6 +856,8 @@ Ordinary code has the typed graphs of §11 and forms for whole loops over number
 
 The size of a module tells nothing else. Of 52 programs with 2 to 2,852 functions, measured in both kinds of code, this picks the slower kind for two: fflate, which compact code runs 2.1 times faster, and V8 v7 RegExp, which ordinary code runs 5% faster. The helpers take 90 to 280 KB and up to a second to compile, and executables with compact code are 2 to 46% larger.
 
+Compact code relies on built-ins that no program can change, so it never runs in a realm that isn't locked down. A program started with `--no-lockdown` then runs ordinary code, but each function that also has compact code is entered through a check and has lost its direct entry point. The compiler can't tell how a program will be started. `ibex3c --aot --aot-no-lockdown` says so and leaves compact code out. The program still needs `--no-lockdown` when it starts.
+
 A build of selected functions stays in ordinary code too. Many calls would leave the compact code, and its helpers alone can exceed a limit on the size of the code.
 
 `IBEX_AOT_LEAN=0` and `=1` override the choice. `=stress` also keeps the code under GC stress, to test its roots. Executables of `ibex build` never qualify: their host always installs an interrupt handle, and their main turn can pause.

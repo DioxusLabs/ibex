@@ -148,7 +148,8 @@ pub struct EmitOptions {
     pub trim_subsystems: bool,
     /// Optional offline PGO IC & monomorphic-callee feedback (`--aot-feedback <in.pgo>`, `LLP 0023`).
     pub pgo_feedback: Option<std::sync::Arc<pgo_feedback::PgoFeedback>>,
-    /// Leave out the compact code (`LLP 0024` §24.3), for tests of what the other code does.
+    /// Leave out the compact code (`LLP 0024` §24.3). It never runs in a realm that isn't locked down, so a program for
+    /// `--no-lockdown` is faster without it. Tests of the other code also use this.
     pub ordinary: bool,
 }
 
