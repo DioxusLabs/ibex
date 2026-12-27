@@ -165,8 +165,8 @@ void ibex_jsi_runtime_destroy(IbexJsiRuntime* rt);
 
 /* Writes the locale of the user, without a NUL, and returns its length. Returns 0 if there is none.
  * The locale is a BCP 47 tag or an `NSLocale` identifier. It is ignored if it is longer than
- * `capacity`. The runtime calls the function on the JS thread each time a script needs the default
- * locale. The function must not throw, and must not use the runtime. */
+ * `capacity`. The runtime calls the function each time a script needs the default locale, on the
+ * thread that runs the script. The function must not throw, and must not use the runtime. */
 typedef size_t (*IbexJsiLocaleFn)(char* out, size_t capacity);
 void ibex_jsi_set_locale_fn(IbexJsiRuntime* rt, IbexJsiLocaleFn locale);
 IbexJsiHandleSink* ibex_jsi_runtime_clone_sink(const IbexJsiRuntime* rt);

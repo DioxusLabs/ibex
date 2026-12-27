@@ -28,10 +28,13 @@ class IbexJSRuntimeHolder final : public JSIRuntimeHolder {
 };
 
 /// Hermes uses this locale too.
-size_t currentLocale(char* out, size_t capacity) {
+size_t currentLocale(char* out, size_t capacity) noexcept {
   @autoreleasepool {
     const char* name = NSLocale.currentLocale.localeIdentifier.UTF8String;
-    const size_t length = name != nullptr ? std::strlen(name) : 0;
+    if (name == nullptr) {
+      return 0;
+    }
+    const size_t length = std::strlen(name);
     if (length <= capacity) {
       std::memcpy(out, name, length);
     }

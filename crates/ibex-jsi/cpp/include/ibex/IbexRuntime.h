@@ -19,8 +19,8 @@ struct IbexRuntimeConfig {
   bool bindToCreatingThread = false;
 
   /// Writes the locale of the user to `out` and returns its length, or 0 if there is none. `Intl`
-  /// calls it on the JS thread each time a script needs the default locale. It must not throw, and
-  /// must not use the runtime. Without it the default locale is `en-US`.
+  /// calls it each time a script needs the default locale, on the thread that runs the script. It
+  /// must not throw, and must not use the runtime. Without it the default locale is `en-US`.
   /// The React Native factories for Apple platforms and Android set it.
   size_t (*locale)(char* out, size_t capacity) = nullptr;
 };

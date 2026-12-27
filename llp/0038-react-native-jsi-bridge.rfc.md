@@ -67,9 +67,9 @@ Every value and pointer crossing `ibex_jsi.h` obeys a single ownership rule per 
 
 ## 6. Default Locale
 
-When a script names no locale, `Intl` and the `toLocale...String` methods of `Date`, `Number` and `BigInt` use the locale of the user. The host gives a function that reads it (`IbexRuntimeConfig::locale`, `ibex_jsi_set_locale_fn`), because Android has this locale only in Java. Without the function the default locale is `en-US`.
+When a script names no locale, `Intl` and the `toLocale...String` methods of `Date` and `Number` use the locale of the user. The host gives a function that reads it (`IbexRuntimeConfig::locale`, `ibex_jsi_set_locale_fn`), because Android has this locale only in Java. Without the function the default locale is `en-US`.
 
-- **Source:** the same as Hermes, `NSLocale.currentLocale` on Apple platforms and `Locale.getDefault()` on Android. Both React Native factories set the function. [`locale.rs`](../crates/ibex-jsi/src/locale.rs) changes `pl_PL@calendar=buddhist` to `pl-PL`.
+- **Source:** the same as Hermes, `NSLocale.currentLocale` on Apple platforms and `Locale.getDefault(Locale.Category.FORMAT)` on Android. Both React Native factories set the function. [`locale.rs`](../crates/ibex-jsi/src/locale.rs) changes `pl_PL@calendar=buddhist` to `pl-PL`.
 - **Changes:** the VM calls the function each time it needs the default locale, so new formatters follow the user. It does not call the function at startup, or when the script names a supported locale, because the call goes through JNI on Android. An existing `Intl` object keeps its locale. Hermes reads the locale once per process on Apple platforms, and each time on Android.
 - **Data:** the texts come from the compiled CLDR data of `ibex-intl` (`LLP 0005.005 §2`), not from the system. A language without data means `en-US`.
 

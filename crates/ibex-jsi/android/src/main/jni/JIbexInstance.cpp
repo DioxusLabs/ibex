@@ -34,13 +34,23 @@ struct JLocale : public jni::JavaClass<JLocale> {
   static constexpr auto kJavaDescriptor = "Ljava/util/Locale;";
 };
 
+struct JLocaleCategory : public jni::JavaClass<JLocaleCategory> {
+  static constexpr auto kJavaDescriptor = "Ljava/util/Locale$Category;";
+};
+
 /// Hermes uses this locale too. Java changes it when the user selects another language.
 size_t currentLocale(char* out, size_t capacity) noexcept {
   try {
     static const auto locale = JLocale::javaClassStatic();
-    static const auto getDefault = locale->getStaticMethod<JLocale::javaobject()>("getDefault");
+    static const auto getDefault =
+        locale->getStaticMethod<JLocale::javaobject(JLocaleCategory::javaobject)>("getDefault");
+    static const auto format = [] {
+      const auto category = JLocaleCategory::javaClassStatic();
+      return jni::make_global(category->getStaticFieldValue(
+          category->getStaticField<JLocaleCategory::javaobject>("FORMAT")));
+    }();
     static const auto toLanguageTag = locale->getMethod<jstring()>("toLanguageTag");
-    const std::string tag = toLanguageTag(getDefault(locale))->toStdString();
+    const std::string tag = toLanguageTag(getDefault(locale, format.get()))->toStdString();
     if (tag.size() <= capacity) {
       std::memcpy(out, tag.data(), tag.size());
     }

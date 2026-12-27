@@ -106,8 +106,11 @@ mod tests {
         NAME.set(Box::leak("en-x-".repeat(60).into_boxed_str()));
         check(rt, "all('en-US')");
 
+        NAME.set("pl-PL");
+        unsafe { ibex_jsi_set_locale_fn(rt, None) };
+        check(rt, "all('en-US')");
+
         unsafe {
-            ibex_jsi_set_locale_fn(rt, None);
             crate::ibex_jsi_runtime_destroy(rt);
             ibex_jsi_set_locale_fn(std::ptr::null_mut(), Some(selected));
         }
