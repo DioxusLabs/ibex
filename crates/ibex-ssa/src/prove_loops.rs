@@ -555,11 +555,30 @@ pub(crate) fn narrow_counted_i32_loops(hir: &mut HirFunction, idom: &[Option<usi
                     {
                         continue;
                     }
-                    hir.insts[idx].op.rewrite_uses(|u| {
-                        if *u == pval {
-                            *u = f_val;
+                    match &mut hir.insts[idx].op {
+                        // An index may be an i32 or an f64. Keep the i32, which bounds proofs need.
+                        HirOp::LoadTypedArrayElem { .. }
+                        | HirOp::LoadPackedDoubleElem { .. }
+                        | HirOp::LoadArrayRef { .. }
+                        | HirOp::LoadPackedValuesElem { .. }
+                        | HirOp::LoadTaElemFast { .. }
+                        | HirOp::GuardBounds { .. }
+                        | HirOp::InlineStrCharCode { .. } => {}
+                        // @ref LLP 0032.003#2.2 — for a[i] = i only the value needs widening.
+                        HirOp::StorePackedDoubleElem { val, .. }
+                        | HirOp::StoreTypedArrayElem { val, .. }
+                        | HirOp::StoreTaElemSilentOob { val, .. }
+                        | HirOp::StoreTaElemFast { val, .. } => {
+                            if *val == pval {
+                                *val = f_val;
+                            }
                         }
-                    });
+                        op => op.rewrite_uses(|u| {
+                            if *u == pval {
+                                *u = f_val;
+                            }
+                        }),
+                    }
                 }
                 for b2 in &mut hir.blocks {
                     match &mut b2.term {
