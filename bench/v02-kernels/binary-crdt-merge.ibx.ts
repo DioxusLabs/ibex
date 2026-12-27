@@ -2,7 +2,6 @@
 // Wire format per 16-byte record:
 //   +0: key (u32 LE) | +4: lamport (u32 LE) | +8: nodeId (u16 LE) | +10: op (u8) | +11: flags (u8) | +12: value (f32 LE)
 
-const OP_PUT: i32 = 1;
 const OP_DEL: i32 = 2;
 const OP_ADD: i32 = 3;
 const REC_BYTES: i32 = 16;
@@ -43,44 +42,42 @@ export function mergeCrdtLogs(
             // Same key: resolve conflict deterministically by (lamport, nodeId) or op semantics!
             const la: u32 = readU32LE(logA, (pa + 4) | 0);
             const lb: u32 = readU32LE(logB, (pb + 4) | 0);
-            const na: u32 = readU16LE(logA, (pa + 8) | 0);
-            const nb: u32 = readU16LE(logB, (pb + 8) | 0);
+            const na: i32 = readU16LE(logA, (pa + 8) | 0);
+            const nb: i32 = readU16LE(logB, (pb + 8) | 0);
             const opa: i32 = i32(logA[(pa + 10) | 0]);
             const opb: i32 = i32(logB[(pb + 10) | 0]);
             if (opa === OP_ADD && opb === OP_ADD) {
                 // Commutative counter delta merge: sum both values & take max Lamport clock.
                 const maxL: u32 = la >= lb ? la : lb;
-                const maxN: u32 = la > lb ? na : (lb > la ? nb : (na >= nb ? na : nb));
+                const maxN: i32 = la > lb ? na : (lb > la ? nb : (na >= nb ? na : nb));
                 const sumV: f64 = readF32LE(logA, (pa + 12) | 0) + readF32LE(logB, (pb + 12) | 0);
                 writeU32LE(outBuf, po, ka);
                 writeU32LE(outBuf, (po + 4) | 0, maxL);
                 writeU16LE(outBuf, (po + 8) | 0, maxN);
-                outBuf[(po + 10) | 0] = u32(OP_ADD);
-                outBuf[(po + 11) | 0] = u32(0);
+                outBuf[(po + 10) | 0] = OP_ADD;
+                outBuf[(po + 11) | 0] = 0;
                 writeF32LE(outBuf, (po + 12) | 0, sumV);
             } else {
-                const aWins: boolean = la > lb || (la === lb && na >= nb);
+                // Adds only sum with adds. Any put or delete beats an add, whatever their times, because one
+                // record cannot hold both a put and the adds after it. This keeps the merge order-independent.
+                const aWins: boolean = opa === OP_ADD ? false : opb === OP_ADD ? true : la > lb || (la === lb && na >= nb);
                 const winOp: i32 = aWins ? opa : opb;
                 switch (winOp) {
-                    case OP_PUT:
-                    case OP_ADD:
-                        if (aWins) {
-                            copyRecord(logA, pa, outBuf, po);
-                        } else {
-                            copyRecord(logB, pb, outBuf, po);
-                        }
-                        break;
                     case OP_DEL:
                         // Tombstone zeroes payload deterministically.
                         writeU32LE(outBuf, po, ka);
                         writeU32LE(outBuf, (po + 4) | 0, aWins ? la : lb);
                         writeU16LE(outBuf, (po + 8) | 0, aWins ? na : nb);
-                        outBuf[(po + 10) | 0] = u32(OP_DEL);
-                        outBuf[(po + 11) | 0] = u32(1);
+                        outBuf[(po + 10) | 0] = OP_DEL;
+                        outBuf[(po + 11) | 0] = 1;
                         writeF32LE(outBuf, (po + 12) | 0, 0.0);
                         break;
                     default:
-                        copyRecord(logA, pa, outBuf, po);
+                        if (aWins) {
+                            copyRecord(logA, pa, outBuf, po);
+                        } else {
+                            copyRecord(logB, pb, outBuf, po);
+                        }
                         break;
                 }
             }

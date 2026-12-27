@@ -95,6 +95,50 @@ fn pool_map_model_finds_a_broken_delete() {
     catches("pool-map", "map", "if (dHole < dCur) {", 2, "if (dHole > dCur) {");
 }
 
+/// Both copies of the benchmark merge give one answer whatever order records arrive in, and the
+/// original time-only rule does not.
+#[test]
+fn crdt_merge_is_order_independent() {
+    let bench = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench");
+    let kernel = bench.join("v02-kernels/binary-crdt-merge.ibx.ts");
+    let leaf = bench.join("real-embed-bench/src/leaves/binary_crdt_merge.ibx.ts");
+    let text = std::fs::read_to_string(bench.join("v02-kernels/binary-crdt-merge.model.ibx.ts")).unwrap();
+    let dir = fresh_dir("crdt");
+    let path = dir.join("m.model.ibx.ts");
+    std::fs::write(&path, text).unwrap();
+    let rule = "opa === OP_ADD ? false : opb === OP_ADD ? true : ";
+    for (file, fault, want) in [(&kernel, false, 0), (&leaf, false, 0), (&kernel, true, 1)] {
+        let mut src = std::fs::read_to_string(file).unwrap();
+        assert!(src.contains(rule));
+        if fault {
+            src = src.replace(rule, "");
+        }
+        std::fs::write(dir.join("binary-crdt-merge.ibx.ts"), src).unwrap();
+        let (code, out) = model(&path);
+        assert_eq!(code, want, "{}: {out}", file.display());
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn leaf_packs_skip_models() {
+    let dir = fresh_dir("pack");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    for name in ["pool.ibx.ts", "pool.model.ibx.ts"] {
+        std::fs::copy(std_dir().join(name), dir.join("src").join(name)).unwrap();
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_ibex3c"))
+        .arg("--emit-leaves")
+        .arg(dir.join("out"))
+        .arg(dir.join("src"))
+        .output()
+        .expect("run ibex3c");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(dir.join("out/pool.c").exists());
+    assert!(!dir.join("out/pool_model.c").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A counter that steps 0..=3. Each case changes one piece of it.
 #[test]
 fn unusable_models_are_rejected_and_faults_are_reported() {

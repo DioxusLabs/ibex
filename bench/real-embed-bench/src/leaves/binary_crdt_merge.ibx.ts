@@ -1,6 +1,5 @@
 // Real-world kernel 2: Deterministic binary LWW-Element-Set CRDT log merge (16 bytes/entry).
 
-const OP_PUT: i32 = 1;
 const OP_DEL: i32 = 2;
 const OP_ADD: i32 = 3;
 const REC_BYTES: i32 = 16;
@@ -56,17 +55,11 @@ export function mergeCrdtLogs(
         outBuf[(po + 11) | 0] = 0;
         writeF32LE(outBuf, (po + 12) | 0, sumV);
       } else {
-        const aWins: boolean = la > lb || (la === lb && na >= nb);
+        // Adds only sum with adds. Any put or delete beats an add, whatever their times, because one
+        // record cannot hold both a put and the adds after it. This keeps the merge order-independent.
+        const aWins: boolean = opa === OP_ADD ? false : opb === OP_ADD ? true : la > lb || (la === lb && na >= nb);
         const winOp: i32 = aWins ? opa : opb;
         switch (winOp) {
-          case OP_PUT:
-          case OP_ADD:
-            if (aWins) {
-              copyRecord(logA, pa, outBuf, po);
-            } else {
-              copyRecord(logB, pb, outBuf, po);
-            }
-            break;
           case OP_DEL:
             writeU32LE(outBuf, po, ka);
             writeU32LE(outBuf, (po + 4) | 0, aWins ? la : lb);
@@ -76,7 +69,11 @@ export function mergeCrdtLogs(
             writeF32LE(outBuf, (po + 12) | 0, 0.0);
             break;
           default:
-            copyRecord(logA, pa, outBuf, po);
+            if (aWins) {
+              copyRecord(logA, pa, outBuf, po);
+            } else {
+              copyRecord(logB, pb, outBuf, po);
+            }
             break;
         }
       }
