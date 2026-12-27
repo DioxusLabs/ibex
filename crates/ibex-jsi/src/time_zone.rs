@@ -8,7 +8,7 @@ use std::sync::{Arc, LazyLock};
 /// Where the zone of the system comes from. Tests replace it.
 #[derive(Clone, Copy, Debug)]
 struct System {
-    name: fn() -> Option<String>,
+    zone: fn() -> Option<Zone>,
     /// A number that changes soon after the user selects another zone.
     generation: fn() -> u32,
 }
@@ -22,9 +22,12 @@ struct SystemZone {
 }
 
 pub(crate) fn system_time_zone() -> HostTimeZone {
-    // `TZ` can select another zone for one process.
-    let name = || std::env::var("TZ").ok().or_else(platform::name);
-    host_time_zone(System { name, generation: platform::generation })
+    // `TZ` can select another zone for one process. Its case can differ from the name of the file.
+    let zone = || match std::env::var("TZ") {
+        Ok(name) => find(name.strip_prefix(':').unwrap_or(&name)),
+        Err(_) => load(&platform::name()?),
+    };
+    host_time_zone(System { zone, generation: platform::generation })
 }
 
 fn host_time_zone(system: System) -> HostTimeZone {
@@ -37,17 +40,16 @@ fn host_time_zone(system: System) -> HostTimeZone {
 
 impl TimeZone for SystemZone {
     fn refreshed(&self) -> Option<Arc<dyn TimeZone>> {
-        // Read this before the name, so that a change in between brings another refresh.
+        // Read this before the zone, so that a change in between brings another refresh.
         let generation = (self.system.generation)();
         if self.generation == Some(generation) {
             return None;
         }
-        let name = (self.system.name)();
-        let zone = name.and_then(|name| load(name.strip_prefix(':').unwrap_or(&name)));
+        let zone = (self.system.zone)().unwrap_or(Zone::UTC);
         Some(Arc::new(Self {
             system: self.system,
             generation: Some(generation),
-            rules: Rules::new(zone.unwrap_or(Zone::UTC), find),
+            rules: Rules::new(zone, find),
         }))
     }
 
@@ -78,8 +80,8 @@ fn find(name: &str) -> Option<Zone> {
     named(&DATABASE, name)
 }
 
-/// The zone of the system. Its name has the case of the file, so there is no need to list the
-/// directory, which takes milliseconds.
+/// The zone that the system selects. Its name has the case of the file, so there is no need to list
+/// the directory, which takes milliseconds.
 fn load(name: &str) -> Option<Zone> {
     #[cfg(all(unix, not(target_os = "android")))]
     if ibex_time_zone::is_zone_name(name)
@@ -104,13 +106,18 @@ mod platform {
         fn __system_property_serial(property: *const c_void) -> u32;
     }
 
-    /// The first file is in an updatable module. The second is as old as the system, and four years
-    /// behind the first on an Android 13 phone.
+    /// The files that `libc` reads, in the same order. The first holds updates of the rules before
+    /// Android 14. The second is in an updatable module, since Android 10. The last is as old as the
+    /// system, and four years behind the second on an Android 13 phone.
     pub fn database() -> TimeZoneDatabase {
-        ["/apex/com.android.tzdata/etc/tz/tzdata", "/system/usr/share/zoneinfo/tzdata"]
-            .iter()
-            .find_map(|path| TimeZoneDatabase::from_concatenated_path(path).ok())
-            .unwrap_or(TimeZoneDatabase::none())
+        [
+            "/data/misc/zoneinfo/current/tzdata",
+            "/apex/com.android.tzdata/etc/tz/tzdata",
+            "/system/usr/share/zoneinfo/tzdata",
+        ]
+        .iter()
+        .find_map(|path| TimeZoneDatabase::from_concatenated_path(path).ok())
+        .unwrap_or(TimeZoneDatabase::none())
     }
 
     pub fn name() -> Option<String> {
@@ -141,6 +148,12 @@ mod platform {
 #[cfg(not(target_os = "android"))]
 mod platform {
     use super::TimeZoneDatabase;
+    #[cfg(target_vendor = "apple")]
+    use std::{
+        ffi::{CStr, c_char, c_int},
+        sync::OnceLock,
+        sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed},
+    };
 
     #[cfg(unix)]
     pub const DIRECTORY: &str = "/usr/share/zoneinfo";
@@ -163,44 +176,63 @@ mod platform {
     /// The system posts this notification when the user selects another zone.
     #[cfg(target_vendor = "apple")]
     pub fn generation() -> u32 {
-        use std::ffi::{c_char, c_int};
-        use std::sync::OnceLock;
-        use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
+        static ZONE: Notification = Notification::new(c"com.apple.system.timezone");
+        ZONE.count()
+    }
 
-        unsafe extern "C" {
-            fn clock_gettime_nsec_np(clock: libc::clockid_t) -> u64;
-            fn notify_register_check(name: *const c_char, token: *mut c_int) -> u32;
-            fn notify_check(token: c_int, changed: *mut c_int) -> u32;
-        }
+    /// Counts the posts of a notification. The runtimes of a process share the count, because only
+    /// one check sees each post.
+    #[cfg(target_vendor = "apple")]
+    pub struct Notification {
+        name: &'static CStr,
+        token: OnceLock<Option<c_int>>,
+        next_check: AtomicU64,
+        count: AtomicU32,
+    }
+
+    #[cfg(target_vendor = "apple")]
+    impl Notification {
         /// One check takes about 14,000 ns in the iOS Simulator, and 37 ns on an iPhone 16 Pro.
         const CHECK_INTERVAL_NS: u64 = 100_000_000;
-        static NEXT_CHECK: AtomicU64 = AtomicU64::new(0);
-        static TOKEN: OnceLock<Option<c_int>> = OnceLock::new();
-        // The runtimes of a process share the token, and only one of them sees each change.
-        static CHANGES: AtomicU32 = AtomicU32::new(0);
 
-        // SAFETY: the function only reads a clock.
-        let now = unsafe { clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW) };
-        if now < NEXT_CHECK.load(Relaxed) {
-            return CHANGES.load(Relaxed);
+        pub const fn new(name: &'static CStr) -> Self {
+            let (next_check, count) = (AtomicU64::new(0), AtomicU32::new(0));
+            Self { name, token: OnceLock::new(), next_check, count }
         }
-        NEXT_CHECK.store(now + CHECK_INTERVAL_NS, Relaxed);
-        let token = TOKEN.get_or_init(|| {
-            let mut token = 0;
-            // SAFETY: the name ends with NUL.
-            let status =
-                unsafe { notify_register_check(c"com.apple.system.timezone".as_ptr(), &mut token) };
-            (status == 0).then_some(token)
-        });
-        let mut changed = 0;
-        // SAFETY: the token is registered and never cancelled.
-        if let Some(token) = *token
-            && unsafe { notify_check(token, &mut changed) } == 0
-            && changed != 0
-        {
-            CHANGES.fetch_add(1, Relaxed);
+
+        /// A number that changes soon after a post. The first call can also change it.
+        pub fn count(&self) -> u32 {
+            unsafe extern "C" {
+                fn clock_gettime_nsec_np(clock: libc::clockid_t) -> u64;
+            }
+            // SAFETY: the function only reads a clock.
+            let now = unsafe { clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW) };
+            if now >= self.next_check.load(Relaxed) {
+                self.next_check.store(now + Self::CHECK_INTERVAL_NS, Relaxed);
+                if self.posted() {
+                    self.count.fetch_add(1, Relaxed);
+                }
+            }
+            self.count.load(Relaxed)
         }
-        CHANGES.load(Relaxed)
+
+        /// Whether there was a post since the last check.
+        fn posted(&self) -> bool {
+            unsafe extern "C" {
+                fn notify_register_check(name: *const c_char, token: *mut c_int) -> u32;
+                fn notify_check(token: c_int, changed: *mut c_int) -> u32;
+            }
+            let token = self.token.get_or_init(|| {
+                let mut token = 0;
+                // SAFETY: the name ends with NUL.
+                let status = unsafe { notify_register_check(self.name.as_ptr(), &mut token) };
+                (status == 0).then_some(token)
+            });
+            let mut changed = 0;
+            // SAFETY: the token is registered and never cancelled.
+            token.is_some_and(|token| unsafe { notify_check(token, &mut changed) } == 0)
+                && changed != 0
+        }
     }
 
     #[cfg(not(target_vendor = "apple"))]
@@ -217,7 +249,7 @@ mod tests {
     use std::cell::Cell;
 
     thread_local! {
-        /// The name, the generation, and how often the name was read.
+        /// The name of the zone, the generation, and how often the zone was read.
         static SYSTEM: Cell<(&'static str, u32, u32)> = const { Cell::new(("UTC", 0, 0)) };
     }
 
@@ -234,11 +266,11 @@ mod tests {
     impl Runtime {
         fn new() -> Self {
             let rt = unsafe { crate::ibex_jsi_runtime_create(0) };
-            let name = || {
+            let zone = || {
                 SYSTEM.with(|s| s.set((s.get().0, s.get().1, s.get().2 + 1)));
-                Some(SYSTEM.get().0.to_owned())
+                load(SYSTEM.get().0)
             };
-            let zone = host_time_zone(System { name, generation: || SYSTEM.get().1 });
+            let zone = host_time_zone(System { zone, generation: || SYSTEM.get().1 });
             unsafe { (*(*rt).vm.get()).host_env.time_zone = Some(zone) };
             Self(rt)
         }
@@ -285,6 +317,9 @@ mod tests {
             "new Date(2026, 2, 8, 2, 30).toISOString() === '2026-03-08T07:30:00.000Z'",
             "new Date(2026, 10, 1, 1, 30).toISOString() === '2026-11-01T05:30:00.000Z'",
             "noon.toString() === 'Fri Jul 03 2026 08:00:00 GMT-0400 (EDT)'",
+            // Jiff holds no later year.
+            "new Date(9999, 11, 31).toISOString() === '9999-12-31T05:00:00.000Z'",
+            "new Date(12000, 6, 1).getTimezoneOffset() === 240",
         ]);
         assert_eq!(reads(), 1, "the zone must be read once");
 
@@ -335,10 +370,30 @@ mod tests {
         }
     }
 
+    #[cfg(target_vendor = "apple")]
     #[test]
-    fn an_unchanged_system_keeps_its_generation() {
-        // The first call can report a change.
-        platform::generation();
-        assert_eq!(platform::generation(), platform::generation());
+    fn only_a_post_changes_the_count_of_a_notification() {
+        use std::ffi::{CString, c_char};
+        use std::time::Duration;
+        unsafe extern "C" {
+            fn notify_post(name: *const c_char) -> u32;
+        }
+        let name = CString::new(format!("dev.expo.ibex.test.{}", std::process::id())).unwrap();
+        let name = Box::leak(name.into_boxed_c_str());
+        let notification = platform::Notification::new(name);
+        // Longer than the time between two checks.
+        let next = || {
+            std::thread::sleep(Duration::from_millis(110));
+            notification.count()
+        };
+        // The first check can report a post from before it.
+        notification.count();
+        let count = next();
+        assert_eq!(next(), count);
+
+        assert_eq!(unsafe { notify_post(name.as_ptr()) }, 0);
+        // The system can need some time to deliver the post.
+        assert!((0..50).any(|_| next() != count));
+        assert_eq!(next(), count + 1);
     }
 }

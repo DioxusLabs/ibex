@@ -14,6 +14,9 @@ use ibex_heap::{ArrayBufferCell, CellHeader, CellKind, FLAG_EXTERNAL, FLAG_HOST_
 use ibex_value::Value;
 use std::sync::Arc;
 
+#[cfg(feature = "host-time-zone")]
+pub use crate::host_time_zone::{HostTimeZone, TimeZone};
+
 /// Deterministic or wall-clock time source for `Date.now()`, `new Date()`, and `Intl`.
 ///
 /// @ref LLP 0005.005#2-deterministic-hostenv-complete-date-unicode-p-and-opt-in-icu4x-intl — deterministic HostEnv clock
@@ -273,47 +276,6 @@ fn os_csprng_fill(dest: &mut [u8]) -> Result<(), String> {
     {
         let _ = dest;
         Err("OS CSPRNG unavailable on this platform; configure HostEnv::crypto_rng".to_owned())
-    }
-}
-
-/// @ref LLP 0019.003#3-built-in-identity-and-discovery — the host supplies the
-/// transition rules. Instants and local times use different offsets during
-/// skipped or repeated wall-clock hours.
-#[cfg(feature = "host-time-zone")]
-pub trait TimeZone: core::fmt::Debug + Send + Sync {
-    fn name(&self) -> &str;
-    fn offset_seconds(&self, utc_ms: i64) -> i32;
-    fn local_offset_seconds(&self, wall_ms: i64) -> i32;
-    fn display_name(&self, utc_ms: i64) -> String;
-    fn lookup(&self, name: &str) -> Option<Arc<dyn TimeZone>>;
-    /// The zone to use from now on, if this one is out of date. Every read of
-    /// a local time asks this, so the usual answer must be cheap.
-    fn refreshed(&self) -> Option<Arc<dyn TimeZone>> {
-        None
-    }
-}
-
-/// Script realms and workers share the main thread's zone. Release the lock
-/// before consulting a rule, allocating in the VM or calling user code.
-#[cfg(feature = "host-time-zone")]
-#[derive(Clone, Debug)]
-pub struct HostTimeZone(Arc<std::sync::RwLock<Arc<dyn TimeZone>>>);
-
-#[cfg(feature = "host-time-zone")]
-impl HostTimeZone {
-    pub fn new(zone: Arc<dyn TimeZone>) -> Self {
-        Self(Arc::new(std::sync::RwLock::new(zone)))
-    }
-
-    pub fn replace(&self, zone: Arc<dyn TimeZone>) {
-        *self.0.write().unwrap() = zone;
-    }
-
-    pub(crate) fn current(&self) -> Arc<dyn TimeZone> {
-        let zone = self.0.read().unwrap().clone();
-        let Some(new) = zone.refreshed() else { return zone };
-        self.replace(new.clone());
-        new
     }
 }
 

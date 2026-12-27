@@ -28,6 +28,17 @@ const BLOCK_BITS: u32 = 26;
 /// Keeps offsets west of Greenwich positive.
 const OFFSET_BIAS: i32 = 1 << 20;
 
+/// An instant for Jiff, which holds the years from -9999 to 9999. A `Date` can hold years to 275760.
+/// For those use an earlier year with the same calendar, which repeats every 400 years.
+fn instant(ms: i64) -> Timestamp {
+    const CYCLE: i64 = 146_097 * 86_400_000;
+    const LIMIT: i64 = 19 * CYCLE;
+    let ms = if ms.unsigned_abs() < LIMIT as u64 { ms } else { ms % CYCLE + ms.signum() * LIMIT };
+    // Always in range, so never the default. `unwrap` would add the text of all Jiff errors, which
+    // is 165,456 bytes in a program for the iOS Simulator.
+    Timestamp::from_millisecond(ms).unwrap_or_default()
+}
+
 impl Rules {
     /// `find` resolves the zones that scripts name.
     pub fn new(zone: Zone, find: FindZone) -> Self {
@@ -35,15 +46,15 @@ impl Rules {
     }
 
     fn find_offset(&self, utc_ms: i64) -> i32 {
-        Timestamp::from_millisecond(utc_ms).map(|ts| self.zone.to_offset(ts).seconds()).unwrap_or(0)
+        self.zone.to_offset(instant(utc_ms)).seconds()
     }
 
     /// Whether the offset is the same for the whole block.
     fn steady(&self, block: i64) -> bool {
-        let edge = |block: i64| Timestamp::from_millisecond(block << BLOCK_BITS);
+        let first = instant(block << BLOCK_BITS);
+        let next = first.as_millisecond() + (1 << BLOCK_BITS);
         // A transition can fall exactly on the first instant, whose offset is already the new one.
-        let (Ok(first), Ok(next)) = (edge(block), edge(block + 1)) else { return false };
-        self.zone.following(first).next().is_none_or(|change| change.timestamp() >= next)
+        self.zone.following(first).next().is_none_or(|change| change.timestamp().as_millisecond() >= next)
     }
 }
 
@@ -95,25 +106,20 @@ impl TimeZone for Rules {
     }
 
     fn local_offset_seconds(&self, wall_ms: i64) -> i32 {
-        let Ok(wall) = Timestamp::from_millisecond(wall_ms) else {
-            return 0;
-        };
+        let wall = instant(wall_ms);
         // Compatible disambiguation picks the earlier instant on a fold and
         // advances by the length of a gap, including non-hour transitions.
         let civil = Zone::UTC.to_datetime(wall);
         self.zone
             .to_timestamp(civil)
-            .map(|utc| ((wall_ms - utc.as_millisecond()) / 1000) as i32)
-            .unwrap_or(0)
+            .map_or(0, |utc| ((wall.as_millisecond() - utc.as_millisecond()) / 1000) as i32)
     }
 
     fn display_name(&self, utc_ms: i64) -> String {
         if self.name() == "UTC" {
             return "Coordinated Universal Time".into();
         }
-        Timestamp::from_millisecond(utc_ms)
-            .map(|ts| self.zone.to_offset_info(ts).abbreviation().to_string())
-            .unwrap_or_else(|_| "UTC".into())
+        self.zone.to_offset_info(instant(utc_ms)).abbreviation().to_string()
     }
 
     fn lookup(&self, name: &str) -> Option<Arc<dyn TimeZone>> {
@@ -143,11 +149,37 @@ mod tests {
                     check(ms);
                 }
             }
-            // Blocks 16 apart share an entry. The last times are outside the range of the zone rules.
+            // Blocks 16 apart share an entry. The last times are the limits of a `Date`.
             for ms in (-40..40).map(|i| i << (BLOCK_BITS + 4)).chain([-8_640_000_000_000_000, 8_640_000_000_000_000]) {
                 check(ms);
                 check(ms);
             }
+        }
+    }
+
+    #[test]
+    fn years_that_jiff_cannot_hold_have_the_offsets_of_the_zone() {
+        let zone = Rules::new(find("America/New_York").unwrap(), find);
+        // The offsets come from Node. The clock skips an hour at the third instant.
+        for (utc_ms, offset, name) in [
+            (253_402_232_400_000, -18_000, "EST"),
+            (316_522_364_399_999, -18_000, "EST"),
+            (316_522_364_400_000, -14_400, "EDT"),
+            (8_639_993_620_800_000, -14_400, "EDT"),
+            (8_640_000_000_000_000, -14_400, "EDT"),
+            (-693_306_241_438_000, -17_762, "LMT"),
+            (-8_640_000_000_000_000, -17_762, "LMT"),
+        ] {
+            // Twice, so that the second read can use what the first one stored.
+            assert_eq!([zone.offset_seconds(utc_ms), zone.offset_seconds(utc_ms)], [offset; 2], "{utc_ms}");
+            let wall_ms = utc_ms + i64::from(offset) * 1000;
+            assert_eq!(zone.local_offset_seconds(wall_ms), offset, "{utc_ms}");
+            assert_eq!(zone.display_name(utc_ms), name, "{utc_ms}");
+        }
+        // Not a `Date`, but the VM asks for the offset before it checks the limits.
+        for ms in [i64::MIN, i64::MAX] {
+            zone.offset_seconds(ms);
+            zone.local_offset_seconds(ms);
         }
     }
 }
