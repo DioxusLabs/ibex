@@ -1,8 +1,8 @@
 //! @ref LLP 0019.003#6-source-loader — on a cache miss, non-strict CommonJS
 //! ignores a false [[Set]] result. Every other store takes the same cache path
-//! as strict code. No flags in IBC and no change to host writes.
-//! Classic scripts and functions made from text follow the same rules, but the
-//! compiler already knows their strictness and names it with `SloppySet`.
+//! as strict code. No change to host writes.
+//! Scripts and functions made from text have no source file. Their compiler marks each
+//! non-strict function in the IBC, or names the store with `SloppySet` for embedded hosts.
 use super::*;
 
 /// An assignment by non-strict code that was compiled as a classic script.
@@ -44,6 +44,9 @@ pub(crate) fn sloppy(vm: &Vm) -> bool {
         return false;
     };
     let id = frame.fn_id;
+    if module.view().function_is_non_strict(id) {
+        return true;
+    }
     let files = &module.source_files;
     let index = files.partition_point(|file| u32::from(file.base) <= id);
     let Some(file) = index.checked_sub(1).map(|n| &files[n]) else {

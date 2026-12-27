@@ -318,6 +318,8 @@ pub(crate) struct Analysis<'a> {
     pub realm_bindings: bool,
     pub with_refs: FxHashMap<u32, Vec<SynthId>>,
     pub dynamic_import_hook: Option<&'static str>,
+    /// The host reads strictness from each function, so every store can use the ordinary opcodes.
+    pub marks_non_strict: bool,
     pub derived_this_target: FxHashMap<u16, u16>,
     pub private_refs: FxHashMap<Span, (u16, u16)>,
     pub jsx_react_symbols: FxHashMap<u32, SymbolId>,
@@ -571,6 +573,7 @@ impl<'a> Analysis<'a> {
             realm_bindings,
             with_refs: FxHashMap::default(),
             dynamic_import_hook: None,
+            marks_non_strict: false,
             has_delete: nodes.iter().any(|n| {
                 matches!(
                     n.kind(),

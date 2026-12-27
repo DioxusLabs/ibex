@@ -346,8 +346,10 @@ fn decode_func_exc_count(bytes: &[u8], hdr: &IbcHeader, func_id: u32) -> u16 {
 
 /// Bit layout of 12-byte `SmallFuncMeta`:
 /// - `w0`: `code_off: 22` | `num_regs_m1: 8` | `has_exc: 1` | `is_overflow: 1`
-/// - `w1`: `code_len: 14` | `name_str: 16` | `reserved: 2`
+/// - `w1`: `code_len: 14` | `name_str: 16` | `non_strict: 1` | `reserved: 1`
 /// - `w2`: `num_ics: 8` | `num_params: 6` | `num_upvalues: 6` | `flags_lo: 7` | `spec_len: 5`
+///
+/// An overflow entry keeps `non_strict` here too, in its otherwise empty `w1`.
 pub(crate) fn encode_funcs(
     funcs: &[FuncBuild],
     code_offs: &[u32],
@@ -419,6 +421,28 @@ pub(crate) fn encode_funcs(
         }
     }
     has_packages
+}
+
+/// @ref LLP 0019.003#6-source-loader — a reader that ignores the bit treats every
+/// store as strict, as all readers did before it was assigned.
+const NON_STRICT: u32 = 1 << 30;
+
+pub(crate) fn mark_non_strict(funcs: &mut [u8], ids: &[u16]) {
+    for &id in ids {
+        let at = usize::from(id) * SMALL_FUNC_META_SIZE + 4;
+        let w1 = rd_u32(funcs, at) | NON_STRICT;
+        funcs[at..at + 4].copy_from_slice(&w1.to_le_bytes());
+    }
+}
+
+pub(crate) fn decode_func_non_strict(bytes: &[u8], hdr: &IbcHeader, id: u32) -> Option<bool> {
+    if id >= hdr.num_functions {
+        return None;
+    }
+    let at = (hdr.funcs_off as usize)
+        .checked_add((id as usize).checked_mul(SMALL_FUNC_META_SIZE)?)?
+        .checked_add(4)?;
+    Some(rd_u32(bytes.get(at..at.checked_add(4)?)?, 0) & NON_STRICT != 0)
 }
 
 pub(crate) fn funcs_section_end(bytes: &[u8], hdr: &IbcHeader) -> Option<usize> {

@@ -616,6 +616,9 @@ fn compile_with_report(
         function.is_some() || (opts.is_script && opts.shared_script_realm),
     )?;
     analysis.dynamic_import_hook = opts.dynamic_import_hook;
+    // @ref LLP 0019.003#6-source-loader — only the standalone host asks for an origin or a
+    // loader, and its interpreter reads the mark. Embedded hosts keep `SloppySet`.
+    analysis.marks_non_strict = origin.is_some() || function.is_some_and(|f| f.loader.is_some());
     if let Some(f) = function {
         // Only the Function constructor invents an anonymous display name.
         if origin.is_none() {
@@ -718,6 +721,9 @@ fn compile_parsed_with_report<'a>(
         }
         let actual_id = module.add_function(function);
         debug_assert_eq!(actual_id as usize, id);
+        if analysis.marks_non_strict && !analysis.strict_function(actual_id) {
+            module.set_non_strict(actual_id);
+        }
         if !opts.strip_debug_info {
             if let Some(orig_file) = line_index.mapped_unit_file(*unit, &analysis) {
                 let sid = module.intern_string(orig_file);

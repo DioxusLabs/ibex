@@ -952,7 +952,9 @@ impl<'m, 's, 'a> Lower<'m, 's, 'a> {
         match place {
             Place::Binding(symbol, name) => self.store_binding(*symbol, name, value),
             Place::WithBinding(obj, symbol, name) => self.store_with(*obj, *symbol, name, value),
-            Place::Property(obj, key) if self.sloppy_script() => self.sloppy_set(*obj, key, value),
+            Place::Property(obj, key) if self.sloppy_script() && !self.analysis.marks_non_strict => {
+                self.sloppy_set(*obj, key, value)
+            }
             Place::Property(obj, key) => self.put_key(*obj, key, value),
             Place::PrivateField(obj, class_id, priv_idx) => {
                 self.emit_private_set(*obj, *class_id, *priv_idx, value)
