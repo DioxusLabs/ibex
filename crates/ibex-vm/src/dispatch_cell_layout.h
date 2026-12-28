@@ -483,6 +483,12 @@ _Static_assert(sizeof(IbexRelativeProof) == 24 * sizeof(uint32_t), "VmState rela
 #define BID_IS_FAST_ARRAY           408u
 /* ElementsKind PackedDouble, PackedValues or SharedSmis (iter_ops.rs builtin_is_fast_array). */
 #define ELEMENTS_HAVE_NO_HOLES(k)   ((k) <= 1u || (k) == 4u)
+/* Whether Rust must decide: freezing adds a side property to an array in JIT builds only. */
+#ifdef IBEX_JIT
+#define FROZEN_ARRAY_CHECK(meta, props, packed_only) ((packed_only) && (props) != 0u && ((meta) & FLAG_FROZEN) != 0u)
+#else
+#define FROZEN_ARRAY_CHECK(meta, props, packed_only) 0
+#endif
 #define BID_ITERATOR_NEXT           409u
 #define BID_REGEXP_LIT_TEST         410u
 #define BID_ARRAY_APPEND_ITERABLE   411u

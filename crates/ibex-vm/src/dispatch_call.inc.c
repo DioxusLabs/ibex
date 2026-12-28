@@ -735,12 +735,14 @@ L_enter_construct: ;
             memcpy(&ameta, ap, 4);
             memcpy(&aproto, ap + 8, 4);
             memcpy(&aprops, ap + 16, 4);
-            if ((ameta & 0xffu) != CELL_ARRAY || aproto != vm->array_proto || aprops != 0u
-                || (argc >= 2u && regs[base + 1] == ETAG_TRUE && !ELEMENTS_HAVE_NO_HOLES(ameta >> 16))) {
+            int packed_only = argc >= 2u && regs[base + 1] == ETAG_TRUE;
+            int check = FROZEN_ARRAY_CHECK(ameta, aprops, packed_only);
+            if ((ameta & 0xffu) != CELL_ARRAY || aproto != vm->array_proto || (aprops != 0u && !check)
+                || (packed_only && !ELEMENTS_HAVE_NO_HOLES(ameta >> 16))) {
                 regs[dst] = ETAG_FALSE;
                 NEXT_AT(ip + OP_LEN_CALL_BUILTIN);
             }
-            if (__builtin_expect(vm->fast_array_valid_epoch == vm->proto_epoch, 1)) {
+            if (__builtin_expect(!check && vm->fast_array_valid_epoch == vm->proto_epoch, 1)) {
                 regs[dst] = ETAG_TRUE;
                 NEXT_AT(ip + OP_LEN_CALL_BUILTIN);
             }

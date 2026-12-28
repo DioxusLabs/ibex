@@ -1,6 +1,7 @@
 # Check frozen property writes in standalone script mode
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** The contract is now written down in LLP 0022: `ibex3c --script` chooses the parse goal and does not give classic script semantics. Assignments that fail throw, `this` in a plain call is `undefined` and `with` does not compile, in the interpreter, AOT and the JIT alike. Classic behaviour is available in two places: `ibex reduced.cjs` prints 7 like Node, and page scripts compiled with `CompileOptions::classic_script` ignore the assignment too. Making `--script` ignore failed assignments would need the strictness of the storing function in AOT, compact AOT and inlined JIT code, which do not keep it. Strict writes and setters are unchanged.
 **Systems:** ibex-compile, ibex-vm, ibex-compiler-cli
 **Author:** Codex
 **Date:** 2026-12-18

@@ -110,7 +110,8 @@ pub struct Heap {
     pub(crate) prefault_old: core::cell::Cell<bool>,
     /// Remembered old-gen cell offsets that may point into the nursery.
     remembered: Vec<u32>,
-    remembered_charged_bytes: usize,
+    /// What the remembered set has cost since the last collection.
+    pub remembered_charged_bytes: usize,
     pub remembered_overflow: bool,
     /// Reusable GC scratch buffers avoiding per-collection `Vec::new()` churn (`LLP 0028.001` §2.1).
     young_externals_swap: Vec<u32>,
@@ -1484,7 +1485,6 @@ impl Heap {
 }
 
 pub use crate::gc_telemetry::{RootVisitor, SlotVisitor};
-
 
 #[path = "gc_direct.rs"]
 mod gc_direct;

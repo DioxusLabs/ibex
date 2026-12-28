@@ -125,11 +125,18 @@ pub unsafe extern "C" fn ibex_slow_write_barrier(state: *mut VmState, container_
     let mut vm_guard = unsafe { vm_from_state(state) };
     let vm: &mut Vm = &mut vm_guard;
     vm.sync_heap_from_state();
+    let charged = vm.heap.remembered_charged_bytes;
     vm.heap.remember_container(HeapPtr32::new(container_off));
     if vm.heap.remembered_overflow {
         vm.state.nursery_end = vm.state.nursery_ptr;
     } else if vm.heap.is_poisoned() {
         vm.state.status = DISPATCH_OOM;
+    } else if vm.heap.remembered_charged_bytes != charged {
+        // The remembered set grew. C allocates up to `nursery_end` unchecked, so that must not
+        // include the bytes just charged.
+        let left = vm.heap.max_heap_bytes.saturating_sub(vm.heap.charged_bytes());
+        let end = vm.state.nursery_ptr.saturating_add(left.min(u32::MAX as usize) as u32);
+        vm.state.nursery_end = vm.state.nursery_end.min(end);
     }
 }
 
