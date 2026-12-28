@@ -648,12 +648,12 @@ mod tests {
         }
     }
 
-    // Expected output from Node. GC stress takes the general path.
+    // Expected output from Node. The first call and GC stress take the general path.
     #[test]
     fn splice_truncates_a_fractional_start_before_testing_its_sign() {
         let src = r#"
             const out = [];
-            for (const start of [-0.5, -0, 0.5, -1.5, -2.9, -3.5, 1.9]) {
+            for (const start of [-0, -0.5, 0.5, -1.5, -2.9, -3.5, 1.9]) {
                 for (const make of [() => [1.5, 2.5, 3.5], () => ["a", "b", "c"]]) {
                     const one = make(), rest = make();
                     out.push([one.splice(start, 1), one, rest.splice(start), rest].join("/"));

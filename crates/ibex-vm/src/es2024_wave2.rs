@@ -210,10 +210,6 @@ pub(crate) fn builtin_number_to_fixed(vm: &mut Vm, this: Value, arg0: Value) -> 
             .map_err(|_| vm.make_range_error("oom"))?;
         return Ok(Value::from_string(sp));
     }
-    // Normalize negative zero. Negative nonzero inputs keep their sign even
-    // when rounding produces zero.
-    let x = if x == 0.0 { 0.0 } else { x };
-    // @ref LLP 0007.019#25-high-frequency-c-builtins--op_add-str--i32-dispatch_fast_w16c-dispatch_nativec-dispatch_arithincc — exact toFixed ties
     let s = ibex_value::js_f64_to_fixed(x, f as usize);
     let sp = vm.alloc_str(&s).map_err(|_| vm.make_range_error("oom"))?;
     Ok(Value::from_string(sp))

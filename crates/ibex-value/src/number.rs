@@ -43,6 +43,8 @@ pub fn js_f64_to_precision(n: f64, precision: usize) -> String {
 
 /// Format a finite `n` with `places` decimal places, rounded as in `toFixed`.
 pub fn js_f64_to_fixed(n: f64, places: usize) -> String {
+    // Negative zero has no sign. Other negative values keep it, also when they round to zero.
+    let n = if n == 0.0 { 0.0 } else { n };
     let mut out = format!("{n:.places$}");
     if rounds_tie_down(n, places as i32) {
         increment_last(&mut out);
@@ -77,6 +79,8 @@ fn push_exponential(out: &mut String, digits: &str, exp: i32) {
 /// Rust rounds ties to even, but ECMAScript chooses the larger integer. If |n| = odd * 2^e,
 /// scaling by 10^places gives a half-integer exactly when e + places == -1 and, for a negative
 /// `places`, 5^-places divides odd. Since 5^k is 1 mod 4, odd mod 4 tells which way Rust rounded.
+/// Zero is never a tie, and a tie of a subnormal has about 700 digits, so both are excluded.
+// @ref LLP 0007.019#25-high-frequency-c-builtins--op_add-str--i32-dispatch_fast_w16c-dispatch_nativec-dispatch_arithincc — exact toFixed ties
 fn rounds_tie_down(n: f64, places: i32) -> bool {
     let bits = n.to_bits();
     let exponent = ((bits >> 52) & 0x7ff) as i32;
@@ -211,6 +215,7 @@ mod tests {
             assert_eq!(expected.parse::<f64>(), Ok(n));
         }
     }
+
     // Expected output from Node.
     #[test]
     fn exact_ties_round_away_from_zero() {
@@ -236,7 +241,11 @@ mod tests {
                 expected.parse()
             );
         }
+
         for (n, places, expected) in [
+            (0.0, 2, "0.00"),
+            (-0.0, 2, "0.00"),
+            (-0.001, 2, "-0.00"),
             (0.5, 0, "1"),
             (2.5, 0, "3"),
             (0.125, 2, "0.13"),
