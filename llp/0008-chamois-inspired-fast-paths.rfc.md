@@ -81,7 +81,10 @@ a stack buffer. Runtime number-to-string conversion (`format_js_f64`), compiler 
 property keys, and the JSON writer share the same
 stack-allocated `zmij_ecma` formatter, matching `Number::toString` ties-to-even
 rounding on exact midpoints. `Number.prototype.toExponential()` with omitted
-precision uses `ibex_value::js_f64_to_exponential`. `String(x)`, `Number.prototype.toString(10)`,
+precision gives the same digits (`ibex_value::js_f64_to_exponential`). With a digit
+count, `toExponential`, `toPrecision` and the general `toFixed` path round the exact
+binary value once and move exact ties away from zero (`ibex-value/src/number.rs`).
+`String(x)`, `Number.prototype.toString(10)`,
 non-finite or `|x| >= 1e21` `toFixed`, non-finite or default `toPrecision`,
 JSON replacer primitive numeric keys, computed primitive numeric property keys,
 and canonical numeric index checks borrow that stack buffer directly without

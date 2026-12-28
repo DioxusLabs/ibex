@@ -6,7 +6,7 @@
 mod number;
 pub mod value_core;
 
-pub use number::{js_f64_to_exponential, js_f64_to_string};
+pub use number::{js_f64_to_exponential, js_f64_to_fixed, js_f64_to_precision, js_f64_to_string};
 
 pub use crate::value_core::{
     CANONICAL_NAN_BITS, ETAG_BOOL, ETAG_EMPTY, ETAG_HOST_CAP, ETAG_MASK, ETAG_NULL, ETAG_SYMBOL,

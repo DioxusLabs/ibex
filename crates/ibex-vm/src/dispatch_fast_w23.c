@@ -455,13 +455,14 @@ int ibex_try_array_splice_fast(
     if (slow_argc >= 1u) {
         if (slow_args[0] == ETAG_UNDEFINED) start = 0u;
         else if (slow_args[0] < FIRST_TAG_BITS) {
-            double d = u64_to_f64(slow_args[0]);
+            /* Truncate before the sign test: -0.5 is index 0, not an offset from the end. */
+            double d = trunc(u64_to_f64(slow_args[0]));
             if (isnan(d)) start = 0u;
             else if (d < 0.0) {
-                double rel = (double)alen + trunc(d);
+                double rel = (double)alen + d;
                 start = (rel <= 0.0) ? 0u : (uint32_t)rel;
             } else if (d >= (double)alen) start = alen;
-            else start = (uint32_t)trunc(d);
+            else start = (uint32_t)d;
         } else return 0;
     }
     uint32_t del = 0u;
