@@ -58,6 +58,8 @@ pub(crate) mod getter_fast;
 pub mod host;
 mod host_inspect;
 pub mod host_leaf;
+#[cfg(feature = "host-time-zone")]
+mod host_time_zone;
 pub mod inspect_fmt;
 pub mod inspect_hooks;
 pub mod interrupt;

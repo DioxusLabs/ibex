@@ -7,7 +7,7 @@
 //! @ref LLP 0005.005#2-deterministic-hostenv-complete-date-unicode-p-and-opt-in-icu4x-intl — opt-in pure-Rust icu4x Intl
 
 use fixed_decimal::{Decimal, SignedRoundingMode, UnsignedRoundingMode};
-use icu_calendar::{Date, Gregorian};
+use icu_calendar::{Date, Gregorian, types::RataDie};
 use icu_datetime::{
     DateTimeFormatterPreferences, FixedCalendarDateTimeFormatter, NoCalendarFormatter, fieldsets,
     options::{Length, TimePrecision, YearStyle},
@@ -848,13 +848,20 @@ impl DateTimeFormatter {
     /// Format a UTC epoch millisecond timestamp deterministically using the configured
     /// locale and pinned `tz_offset_minutes`.
     pub fn format(&self, utc_ms: f64) -> Result<String, String> {
+        self.format_with_offset(utc_ms, self.resolved.tz_offset_minutes * 60)
+    }
+
+    /// Format a UTC epoch millisecond timestamp with the offset of a zone that the host resolves.
+    /// The limit of a `Date` applies to the UTC time, not to the local time.
+    pub fn format_with_offset(&self, utc_ms: f64, offset_seconds: i32) -> Result<String, String> {
         if !utc_ms.is_finite() || utc_ms.abs() > 8.64e15 {
             return Err("Invalid time value".to_string());
         }
-        let local_ms = (utc_ms.trunc() as i64) + (self.resolved.tz_offset_minutes as i64) * 60_000;
-        let (year, month, day, hour, minute, second, ns) = split_epoch_ms(local_ms);
-        let date = Date::try_new_gregorian(year, month, day)
-            .map_err(|e| format!("Invalid Gregorian date: {e}"))?;
+        let local_ms = (utc_ms.trunc() as i64) + (offset_seconds as i64) * 1_000;
+        // The constructor with a year stops at 9999, but a `Date` does not. 1970-01-01 is day 719,163.
+        let day = RataDie::new(719_163 + local_ms.div_euclid(86_400_000));
+        let date = Date::from_rata_die(day, Gregorian);
+        let (hour, minute, second, ns) = split_time(local_ms);
         let time =
             Time::try_new(hour, minute, second, ns).map_err(|e| format!("Invalid time: {e}"))?;
         let dt = DateTime { date, time };
@@ -957,7 +964,7 @@ impl DateTimeFormatter {
             }
             DtfMode::YearOnly { two_digit } => {
                 if two_digit {
-                    format!("{:02}", year.rem_euclid(100))
+                    format!("{:02}", date.year().extended_year().rem_euclid(100))
                 } else {
                     let fs = fieldsets::Y::short().with_year_style(YearStyle::Full);
                     let f = FixedCalendarDateTimeFormatter::<Gregorian, _>::try_new(prefs, fs)
@@ -1000,24 +1007,13 @@ impl DateTimeFormatter {
     }
 }
 
-fn split_epoch_ms(ms: i64) -> (i32, u8, u8, u8, u8, u8, u32) {
-    let days = ms.div_euclid(86_400_000);
+fn split_time(ms: i64) -> (u8, u8, u8, u32) {
     let rem = ms.rem_euclid(86_400_000);
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = (yoe as i64) + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = (doy - (153 * mp + 2) / 5 + 1) as u8;
-    let month = (if mp < 10 { mp + 3 } else { mp - 9 }) as u8;
-    let year = (y + if month <= 2 { 1 } else { 0 }) as i32;
     let hour = (rem / 3_600_000) as u8;
     let minute = ((rem % 3_600_000) / 60_000) as u8;
     let second = ((rem % 60_000) / 1_000) as u8;
     let ns = ((rem % 1_000) * 1_000_000) as u32;
-    (year, month, day, hour, minute, second, ns)
+    (hour, minute, second, ns)
 }
 
 #[cfg(test)]

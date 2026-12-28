@@ -1201,8 +1201,10 @@ dependencies = [
  "ibex-bc",
  "ibex-compile",
  "ibex-heap",
+ "ibex-time-zone",
  "ibex-value",
  "ibex-vm",
+ "jiff",
  "libc",
 ]
 
@@ -1312,6 +1314,7 @@ dependencies = [
  "ibex-compile",
  "ibex-heap",
  "ibex-shared-mem",
+ "ibex-time-zone",
  "ibex-ts",
  "ibex-value",
  "ibex-vm",
@@ -1371,6 +1374,14 @@ dependencies = [
  "ibex-standalone",
  "ibex-value",
  "ibex-vm",
+]
+
+[[package]]
+name = "ibex-time-zone"
+version = "0.1.0"
+dependencies = [
+ "ibex-vm",
+ "jiff",
 ]
 
 [[package]]

@@ -15,6 +15,7 @@ pub mod host_object;
 pub mod native_state;
 pub mod objects;
 pub mod prewarm;
+mod time_zone;
 pub mod values;
 
 use crate::error::{
@@ -24,6 +25,7 @@ use crate::handles::{
     IbexJsiHandle, IbexJsiHandleSink, IbexJsiRuntime, RuntimeBackref, destroy_runtime,
 };
 use ibex_value::{HeapPtr32, Value};
+use ibex_vm::host::HostEnv;
 use ibex_vm::modules_rt::{HeaderVerifiedModule, ModuleBytes};
 use ibex_vm::vm::MicrotaskJob;
 use ibex_vm::{Vm, VmConfig};
@@ -125,6 +127,10 @@ pub unsafe extern "C" fn ibex_jsi_runtime_create(max_heap_bytes: usize) -> *mut 
             max_heap_bytes
         } else {
             256 * 1024 * 1024
+        },
+        host_env: HostEnv {
+            time_zone: Some(time_zone::system_time_zone()),
+            ..HostEnv::default()
         },
         ..VmConfig::default()
     };

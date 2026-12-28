@@ -18,8 +18,16 @@ web-apis = ["ibex-vm/web-apis"]
 ibex-bc = { path = "../ibex-bc" }
 ibex-compile = { path = "../ibex-compile", optional = true }
 ibex-heap = { path = "../ibex-heap" }
+ibex-time-zone = { path = "../ibex-time-zone" }
 ibex-value = { path = "../ibex-value" }
-ibex-vm = { path = "../ibex-vm", features = ["host-native-state", "host-source-text", "native-buffers"] }
+ibex-vm = { path = "../ibex-vm", features = ["host-native-state", "host-source-text", "host-time-zone", "native-buffers"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+# How to read the zone database of the system.
+[target.'cfg(target_os = "android")'.dependencies]
+jiff = { version = "0.2.46", default-features = false, features = ["std", "tzdb-concatenated"] }
+
+[target.'cfg(all(unix, not(target_os = "android")))'.dependencies]
+jiff = { version = "0.2.46", default-features = false, features = ["std", "tzdb-zoneinfo"] }
