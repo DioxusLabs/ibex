@@ -227,6 +227,10 @@ impl Lean<'_> {
     }
     fn act(&self, i: usize) -> Act {
         if self.body.forms.contains_key(&i) || self.body.cold.contains(&i) { return Act::Other; }
+        self.meant(i)
+    }
+    /// The same for an instruction that has another form, such as a call that can be inlined.
+    fn meant(&self, i: usize) -> Act {
         let input = &self.webs.input[i];
         // Which method `callee` most likely is.
         let method = |callee: u8| read_by(self.fa, &self.webs, input[&callee]).and_then(|atom| named(self.prep, atom));
@@ -680,7 +684,7 @@ impl Lean<'_> {
             match self.fa.insts[i].op {
                 Op::PutByVal { obj, .. } | Op::PutByIdx { obj, .. } | Op::ArrayPush { arr: obj, .. } => self.out += &self.changed(i, obj),
                 Op::PutById { obj, atom, .. } if super::is_length(self.prep, atom) => self.out += &self.changed(i, obj),
-                _ => if let Act::Push(_, o, ..) | Act::Pop(_, o, _) = self.act(i) { self.out += &self.changed(i, o); },
+                _ => if let Act::Push(_, o, ..) | Act::Pop(_, o, _) = self.meant(i) { self.out += &self.changed(i, o); },
             }
         }
         let made = self.webs.output[i].values().chain(match self.fa.insts[i].op { Op::IterNext { dst, .. } => self.webs.input[i].get(&dst), _ => None });
