@@ -65,6 +65,7 @@ impl Vm {
         args: &[Value],
         invocation: Invocation,
     ) -> Result<Value, Value> {
+        self.restarts.calls += 1;
         let allow_class_ctor = matches!(invocation, Invocation::Construct);
         if !callee.is_object() {
             return Err(self.make_type_error("value is not a function"));

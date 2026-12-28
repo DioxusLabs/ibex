@@ -1,7 +1,8 @@
 //! Build the arguments object with the appropriate callee descriptor.
 use super::*;
 
-pub(super) fn tag(vm: &mut Vm, arg0: Value, sloppy: bool) -> Result<Value, Value> {
+/// `mapped` allows parameters to share the values. `callee` is the function unless it is for strict code.
+pub(super) fn tag(vm: &mut Vm, arg0: Value, mapped: bool, callee: bool) -> Result<Value, Value> {
     if !arg0.is_object() {
         return Ok(arg0);
     }
@@ -11,7 +12,7 @@ pub(super) fn tag(vm: &mut Vm, arg0: Value, sloppy: bool) -> Result<Value, Value
         return Ok(arg0);
     }
     let len = crate::array::array_len(vm, ptr);
-    if !sloppy && let Some(fast) = crate::object_fast::try_fast_tag_arguments_obj(vm, arg0, len)? {
+    if !mapped && let Some(fast) = crate::object_fast::try_fast_tag_arguments_obj(vm, arg0, len)? {
         return Ok(fast);
     }
     let mut scope = vm.root_scope();
@@ -50,7 +51,7 @@ pub(super) fn tag(vm: &mut Vm, arg0: Value, sloppy: bool) -> Result<Value, Value
         false,
         true,
     );
-    if sloppy {
+    if mapped && callee {
         let callee = if scope.vm_ref().roots.active_frames != 0 {
             unsafe { (*scope.vm_ref().state.fp).closure }
         } else { Value::UNDEFINED };
@@ -86,8 +87,19 @@ pub(super) fn tag(vm: &mut Vm, arg0: Value, sloppy: bool) -> Result<Value, Value
     }
     let a_args = scope.vm().roots.atoms.intern_internal(ARGUMENTS_TAG_KEY);
     let op_p = scope.get_ptr(h_obj);
-    let _ = put_own_prop_unchecked(scope.vm(), op_p, a_args, Value::TRUE);
-    if !sloppy && len <= 16 && scope.vm_ref().shapes.args_shapes[len] == 0 {
+    // A mapped object keeps the number of arguments here until it has to split one off.
+    let tag = if mapped { Value::from_f64(len as f64) } else { Value::TRUE };
+    put_own_prop_unchecked(scope.vm(), op_p, a_args, tag)
+        .map_err(|_| scope.vm().make_range_error("Out of memory"))?;
+    if mapped {
+        // Send deletions and definitions to the slow paths, which call `split_off`.
+        let op_p = scope.get_ptr(h_obj);
+        unsafe {
+            (*(scope.vm_ref().heap.ptr_to_raw(op_p) as *mut ibex_heap::ObjectCell)).header.meta |=
+                ibex_heap::FLAG_OBJ_NON_CONFIG;
+        }
+    }
+    if !mapped && len <= 16 && scope.vm_ref().shapes.args_shapes[len] == 0 {
         let op_p = scope.get_ptr(h_obj);
         let final_sh = unsafe {
             (*(scope.vm_ref().heap.ptr_to_raw(op_p) as *const ibex_heap::ObjectCell))
@@ -101,4 +113,149 @@ pub(super) fn tag(vm: &mut Vm, arg0: Value, sloppy: bool) -> Result<Value, Value
         }
     }
     Ok(scope.get(h_obj))
+}
+
+// @ref LLP 0005.003#mapped-arguments — a parameter reads and writes the property of the arguments
+// object until that property is deleted, frozen or redefined. Then it keeps its value in an array
+// of its own, `[count, value of parameter 0, …]`, whose holes are the parameters that still share.
+
+fn tag_slot(vm: &mut Vm, object: HeapPtr32) -> Option<u32> {
+    let atom = vm.roots.atoms.intern_internal(ARGUMENTS_TAG_KEY);
+    let shape = unsafe { (*(vm.heap.ptr_to_raw(object) as *const ibex_heap::ObjectCell)).header.extra };
+    vm.shapes.lookup(shape, atom).map(|desc| desc.slot)
+}
+
+/// The slot of the shared property, or the value that the parameter has for itself.
+enum Place {
+    Shared(u32),
+    Own(Value),
+}
+
+fn place(vm: &mut Vm, object: HeapPtr32, tag: u32, index: usize) -> Place {
+    let state = crate::object::read_own_slot(vm, object, tag);
+    let count = match state.as_f64() {
+        Some(count) => count,
+        None => {
+            let own = state.as_ptr().unwrap();
+            if crate::array::array_has(vm, own, index + 1) {
+                return Place::Own(crate::array::array_get(vm, own, index + 1));
+            }
+            crate::array::array_get(vm, own, 0).as_f64().unwrap()
+        }
+    };
+    if index as f64 >= count {
+        return Place::Own(Value::UNDEFINED);
+    }
+    let atom = vm.roots.atoms.intern(&index.to_string());
+    let shape = unsafe { (*(vm.heap.ptr_to_raw(object) as *const ibex_heap::ObjectCell)).header.extra };
+    vm.shapes.lookup(shape, atom).map_or(Place::Own(Value::UNDEFINED), |desc| Place::Shared(desc.slot))
+}
+
+fn keep(vm: &mut Vm, object: HeapPtr32, tag: u32, index: usize, value: Value) -> Result<(), Value> {
+    let mut scope = vm.root_scope();
+    let object = scope.root(Value::from_object(object));
+    let value = scope.root(value);
+    let state = crate::object::read_own_slot(scope.vm_ref(), scope.get_ptr(object), tag);
+    let result = (|| {
+        let own = if state.is_object() {
+            scope.root(state)
+        } else {
+            let own = crate::array::alloc_array(scope.vm(), index + 2, ibex_heap::ElementsKind::HoleyValues)?;
+            let own = scope.root(Value::from_object(own));
+            let array = scope.get_ptr(own);
+            crate::array::array_set(scope.vm(), array, 0, state)?;
+            let (target, array) = (scope.get_ptr(object), scope.get(own));
+            crate::object::write_own_slot(scope.vm(), target, tag, array)?;
+            own
+        };
+        let (array, value) = (scope.get_ptr(own), scope.get(value));
+        crate::array::array_set(scope.vm(), array, index + 1, value)
+    })();
+    result.map(|_| ()).map_err(|_| scope.vm().make_range_error("Out of memory"))
+}
+
+fn operands(vm: &mut Vm, args: &[Value]) -> Option<(HeapPtr32, u32, usize)> {
+    let object = args.first()?.as_ptr().filter(|_| args[0].is_object())?;
+    let header = unsafe { *(vm.heap.ptr_to_raw(object) as *const CellHeader) };
+    if header.kind() != Some(CellKind::Object) {
+        return None;
+    }
+    let index = args.get(1)?.as_f64().filter(|n| *n >= 0.0 && *n < 65536.0)? as usize;
+    Some((object, tag_slot(vm, object)?, index))
+}
+
+pub(super) fn parameter(vm: &mut Vm, args: &[Value]) -> Result<Value, Value> {
+    let Some((object, tag, index)) = operands(vm, args) else { return Ok(Value::UNDEFINED) };
+    Ok(match place(vm, object, tag, index) {
+        Place::Shared(slot) => crate::object::read_own_slot(vm, object, slot),
+        Place::Own(value) => value,
+    })
+}
+
+pub(super) fn set_parameter(vm: &mut Vm, args: &[Value]) -> Result<Value, Value> {
+    let Some((object, tag, index)) = operands(vm, args) else { return Ok(Value::UNDEFINED) };
+    let value = args.get(2).copied().unwrap_or(Value::UNDEFINED);
+    match place(vm, object, tag, index) {
+        Place::Shared(slot) => crate::object::write_own_slot(vm, object, slot, value)
+            .map_err(|_| vm.make_range_error("Out of memory"))?,
+        Place::Own(_) => keep(vm, object, tag, index, value)?,
+    }
+    Ok(Value::UNDEFINED)
+}
+
+/// The live `object` after preparing it for the deletion of `atom`.
+#[inline]
+pub(crate) fn before_delete(vm: &mut Vm, object: Value, atom: u32) -> Value {
+    let ptr = object.as_ptr().unwrap();
+    let header = unsafe { *(vm.heap.ptr_to_raw(ptr) as *const CellHeader) };
+    if header.kind() != Some(CellKind::Object)
+        || header.flags() & ibex_heap::FLAG_OBJ_NON_CONFIG == 0
+        || !vm.shapes.lookup(header.extra, atom).is_some_and(|d| d.attrs & crate::shape::PROP_CONFIGURABLE != 0)
+    {
+        return object;
+    }
+    let mut scope = vm.root_scope();
+    let object = scope.root(object);
+    let ptr = scope.get_ptr(object);
+    let _ = split_off(scope.vm(), ptr, Some(atom), None);
+    scope.get(object)
+}
+
+/// Call this before the property `atom` of an object (or every property, without one) is deleted or
+/// stops being a writable data property. `value` is what a definition assigns at the same time.
+pub(crate) fn split_off(
+    vm: &mut Vm, object: HeapPtr32, atom: Option<u32>, value: Option<Value>,
+) -> Result<(), Value> {
+    let header = unsafe { *(vm.heap.ptr_to_raw(object) as *const CellHeader) };
+    if header.kind() != Some(CellKind::Object) || header.flags() & ibex_heap::FLAG_OBJ_NON_CONFIG == 0 {
+        return Ok(());
+    }
+    let Some(tag) = tag_slot(vm, object) else { return Ok(()) };
+    let state = crate::object::read_own_slot(vm, object, tag);
+    let count = match state.as_ptr().filter(|_| state.is_object()) {
+        Some(own) => crate::array::array_get(vm, own, 0).as_f64(),
+        None => state.as_f64(),
+    };
+    let Some(count) = count.map(|n| n as usize) else { return Ok(()) };
+    let indices = match atom {
+        None => 0..count,
+        Some(atom) => match crate::descriptor::parse_array_index_str(vm.roots.atoms.get_str(atom)) {
+            Some(i) if (i as usize) < count => i as usize..i as usize + 1,
+            _ => return Ok(()),
+        },
+    };
+    let mut scope = vm.root_scope();
+    let object = scope.root(Value::from_object(object));
+    let value = value.map(|value| scope.root(value));
+    for index in indices {
+        let target = scope.get_ptr(object);
+        if let Place::Shared(slot) = place(scope.vm(), target, tag, index) {
+            let current = match value {
+                Some(value) => scope.get(value),
+                None => crate::object::read_own_slot(scope.vm_ref(), target, slot),
+            };
+            keep(scope.vm(), target, tag, index, current)?;
+        }
+    }
+    Ok(())
 }

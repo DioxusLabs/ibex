@@ -175,6 +175,10 @@ fn resolve_literal(
 /// `BuiltinId::RegExpLitTest(pattern, flags, input)`: fast path for `/pat/flags.test(x)`
 /// when non-global/non-sticky and `RegExp.prototype.test` is unmodified (zero `RegExpCell` alloc!).
 pub fn builtin_regexp_lit_test(vm: &mut Vm, args: &[Value]) -> Result<Value, Value> {
+    vm.restartable(|vm| regexp_lit_test(vm, args))
+}
+
+fn regexp_lit_test(vm: &mut Vm, args: &[Value]) -> Result<Value, Value> {
     let pat = args.first().copied().unwrap_or(Value::UNDEFINED);
     let flg = args.get(1).copied().unwrap_or(Value::UNDEFINED);
     let inp = args.get(2).copied().unwrap_or(Value::UNDEFINED);

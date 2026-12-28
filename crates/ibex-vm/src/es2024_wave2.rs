@@ -579,6 +579,10 @@ pub(crate) fn builtin_array_concat(
     this_val: Value,
     args: &[Value],
 ) -> Result<Value, Value> {
+    vm.restartable(|vm| array_concat(vm, this_val, args))
+}
+
+fn array_concat(vm: &mut Vm, this_val: Value, args: &[Value]) -> Result<Value, Value> {
     crate::pic_cache::refresh_array_push_clean_epoch(vm);
     let mut scope = vm.root_scope();
     let h_args = scope.root_slice(args);
@@ -736,6 +740,10 @@ pub(crate) fn builtin_array_flat(
     this_val: Value,
     args: &[Value],
 ) -> Result<Value, Value> {
+    vm.restartable(|vm| array_flat(vm, this_val, args))
+}
+
+fn array_flat(vm: &mut Vm, this_val: Value, args: &[Value]) -> Result<Value, Value> {
     let mut scope = vm.root_scope();
     let h_d = scope.root(args.first().copied().unwrap_or(Value::UNDEFINED));
     let o = crate::array_generic::require_coercible(scope.vm(), this_val, "flat")?;

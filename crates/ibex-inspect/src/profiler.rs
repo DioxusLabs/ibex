@@ -41,7 +41,8 @@ pub struct ProfilerConfig {
     pub record_calls: bool,
     /// Hard ceiling on `.cpuprofile` call-tree nodes (default: `65_536`).
     pub max_nodes: usize,
-    /// Hard ceiling on `.cpuprofile` sample intervals (default: `262_144`).
+    /// Hard ceiling on `.cpuprofile` sample intervals in execution order (default: `262_144`).
+    /// Time after that is added up for each node and written as one last interval per node.
     pub max_intervals: usize,
     /// Hard ceiling on distinct `.folded` fuel stack keys; excess stacks fold into `"(overflow)"`.
     pub max_fuel_stacks: usize,
@@ -251,7 +252,8 @@ impl Profiler {
         self.intervals.len()
     }
 
-    /// Number of sample intervals dropped due to [`ProfilerConfig::max_intervals`].
+    /// Number of sample intervals that lost their place in the order, but not their time, due to
+    /// [`ProfilerConfig::max_intervals`].
     pub fn dropped_intervals(&self) -> u64 {
         self.dropped_intervals
     }
@@ -404,24 +406,16 @@ impl Profiler {
             }
         }
 
-        // Flush any remaining pending nanoseconds >= 1 µs on individual nodes.
-        let max_intervals = self.config.max_intervals.max(1);
-        for idx in 1..self.nodes.len() {
-            let pending = self.nodes[idx].pending_ns;
-            if pending >= 1000 {
-                let us = pending / 1000;
-                self.nodes[idx].pending_ns %= 1000;
-                let node_id = self.nodes[idx].id;
-                if self.intervals.len() < max_intervals {
-                    self.intervals.push(SampleInterval {
-                        node_id,
-                        duration_us: us,
-                    });
-                    self.nodes[idx].hit_count += 1;
-                } else {
-                    self.dropped_intervals = self.dropped_intervals.saturating_add(1);
-                }
-            }
+        // Flush any remaining pending nanoseconds >= 1 µs on individual nodes. This is also the time
+        // that a full buffer could not place in order: at most one more interval for each node, so
+        // that every frame keeps its share.
+        for node in self.nodes.iter_mut().skip(1).filter(|n| n.pending_ns >= 1000) {
+            self.intervals.push(SampleInterval {
+                node_id: node.id,
+                duration_us: node.pending_ns / 1000,
+            });
+            node.pending_ns %= 1000;
+            node.hit_count += 1;
         }
 
         // If the entire profiled execution completed in < 1 µs per node, emit a single
@@ -622,7 +616,6 @@ impl Profiler {
 
         if self.nodes[node_idx].pending_ns >= 1000 {
             let us = self.nodes[node_idx].pending_ns / 1000;
-            self.nodes[node_idx].pending_ns %= 1000;
             let node_id = self.nodes[node_idx].id;
             if !force_new_sample
                 && let Some(last) = self.intervals.last_mut()
@@ -636,8 +629,11 @@ impl Profiler {
                 });
                 self.nodes[node_idx].hit_count += 1;
             } else {
+                // The time stays with its frame. `finalize_cpu_samples` writes it at the end.
                 self.dropped_intervals = self.dropped_intervals.saturating_add(1);
+                return;
             }
+            self.nodes[node_idx].pending_ns %= 1000;
         }
     }
 }

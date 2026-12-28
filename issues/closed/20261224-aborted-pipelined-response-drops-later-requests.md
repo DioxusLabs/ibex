@@ -1,6 +1,7 @@
 # An aborted pipelined response drops later requests
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Fixed for replies that wait behind another one. Destroying such a reply stops the output at that point, and the requests behind it are still handled, as in Node 26.15. One difference is left and is described in LLP 0019.003 section 5: a pipelined upload only starts after the earlier replies, so destroying its reply closes the connection. The same applies to a waiting reply that has already sent its headers. Test: `requests_behind_an_aborted_reply_are_still_handled`.
 **Systems:** ibex-standalone
 **Author:** Charlie Cheever
 **Date:** 2026-12-24

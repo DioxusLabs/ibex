@@ -169,7 +169,7 @@ fn finish_regexp_builtin(vm: &Vm, res: Result<Value, Value>) -> Result<Value, Va
     }
 }
 
-fn exec_compiled_on_str(
+pub(crate) fn exec_compiled_on_str(
     vm: &mut Vm,
     compiled_id: u32,
     str_ptr: HeapPtr32,
@@ -211,6 +211,9 @@ fn exec_with_grant(
     };
     vm.regexp_scratch = Some(scratch);
     let host_exhausted = matches!(res, Err(RegExpError::BudgetExceeded)) && host_bounded;
+    if host_exhausted && budget.refused {
+        vm.restarts.calls += 1;
+    }
     if host_exhausted && !budget.refused && crate::regexp_retry::read(
         vm, plain, str_ptr, step_budget, crate::builtins::BuiltinId::RegExpExec,
     ) {
@@ -295,6 +298,9 @@ fn exec_all_flat_on_str(
     let host_exhausted = matches!(res, Err(RegExpError::BudgetExceeded)) && host_bounded;
     // Preserve the fixed-cost scanner's refusal when the host capped
     // overdraw below its known charge. Only defer an unknown match cost.
+    if host_exhausted && fixed {
+        vm.restarts.calls += 1;
+    }
     if host_exhausted && !fixed
         && crate::regexp_retry::flat(vm, str_ptr, rx, replacement, step_budget)
     {
@@ -614,6 +620,10 @@ pub fn regexp_builtin_exec(
 
 /// `RegExp.prototype.exec(str)`
 pub fn builtin_regexp_exec(vm: &mut Vm, this: Value, args: &[Value]) -> Result<Value, Value> {
+    vm.restartable(|vm| regexp_exec(vm, this, args))
+}
+
+fn regexp_exec(vm: &mut Vm, this: Value, args: &[Value]) -> Result<Value, Value> {
     if !is_regexp(vm, this) {
         return Err(vm.make_type_error("RegExp.prototype.exec called on non-RegExp"));
     }
@@ -643,6 +653,10 @@ pub fn builtin_regexp_exec(vm: &mut Vm, this: Value, args: &[Value]) -> Result<V
 
 /// `RegExp.prototype.test(str)` — reuse `vm.regexp_scratch` without cloning the program.
 pub fn builtin_regexp_test(vm: &mut Vm, this: Value, args: &[Value]) -> Result<Value, Value> {
+    vm.restartable(|vm| regexp_test(vm, this, args))
+}
+
+fn regexp_test(vm: &mut Vm, this: Value, args: &[Value]) -> Result<Value, Value> {
     if !this.is_object() {
         return Err(vm.make_type_error("RegExp.prototype.test called on non-object"));
     }
@@ -716,6 +730,9 @@ pub fn builtin_regexp_test(vm: &mut Vm, this: Value, args: &[Value]) -> Result<V
     };
     vm.regexp_scratch = Some(scratch);
     let host_exhausted = matches!(res, Err(RegExpError::BudgetExceeded)) && host_bounded;
+    if host_exhausted && budget.refused {
+        vm.restarts.calls += 1;
+    }
     if host_exhausted && !budget.refused && crate::regexp_retry::read(
         vm, Some(re_ptr), str_live, step_budget, crate::builtins::BuiltinId::RegExpTest,
     ) {

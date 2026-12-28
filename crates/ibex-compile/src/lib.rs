@@ -4,6 +4,7 @@
 
 pub mod admit;
 mod aggregate;
+mod annex_b;
 mod arguments;
 mod array_hof_inline;
 mod async_gen;
@@ -28,6 +29,7 @@ pub mod limits;
 pub mod repl;
 mod loops;
 mod lower;
+mod mapped_arguments;
 mod modules;
 mod modules_bundle;
 mod object_rest;

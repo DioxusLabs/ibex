@@ -171,6 +171,8 @@ impl<'a> Lower<'_, '_, 'a> {
                 rest.next();
             } else if hoisted_function(statement).is_none() || is_deferred_fn {
                 self.stmt(statement)?;
+            } else if let Statement::FunctionDeclaration(f) = statement {
+                self.assign_block_function(f)?;
             }
             self.release(mark);
         }
@@ -214,7 +216,8 @@ impl<'a> Lower<'_, '_, 'a> {
             }
             Statement::VariableDeclaration(d) => self.variable(d)?,
             Statement::FunctionDeclaration(f) if f.body.is_some() => {
-                self.function_declaration(f)?
+                self.function_declaration(f)?;
+                self.assign_block_function(f)?;
             }
             Statement::FunctionDeclaration(_) => {}
             Statement::WithStatement(w) if self.sloppy_script() => self.with_statement(w)?,

@@ -1,6 +1,7 @@
 # Non-strict loop callbacks capture the last block function
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** A block function has a binding in its block and, in non-strict code, a `var` that receives the value at the declaration (`annex_b.rs`). Functions in a `switch` case are now also visible from the other cases. Covered by `crates/ibex-vm/tests/sloppy_functions.rs`.
 **Systems:** Compiler, Modules
 **Author:** Codex
 **Date:** 2026-12-14

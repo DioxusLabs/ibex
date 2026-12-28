@@ -62,7 +62,7 @@ fn stepped(vm: &Vm) -> bool {
     vm.locked_down && stepped_outer(vm)
 }
 
-fn stepped_outer(vm: &Vm) -> bool {
+pub(crate) fn stepped_outer(vm: &Vm) -> bool {
     vm.allow_pause_active
         && vm.nested_rust_depth == 0
         && vm.runtime_charge == RuntimeCharge::Ordinary

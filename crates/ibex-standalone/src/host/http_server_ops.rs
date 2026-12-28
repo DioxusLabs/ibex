@@ -1336,7 +1336,9 @@ pub fn dispatch_http_server(vm: &mut Vm, args: &[Value], op: u16) -> Result<Valu
         OP_HTTP_SRV_RESP_END => response::finish(vm, args),
         OP_HTTP_SRV_RESP_ABORT => {
             let req_id = args.first().and_then(|v| v.as_f64()).unwrap_or(0.0) as u64;
-            if let Some(ch) = shared_pending_map().lock().unwrap().remove(&req_id)
+            if args.get(1).and_then(|v| v.as_bool()) == Some(true) {
+                response::discard(req_id);
+            } else if let Some(ch) = shared_pending_map().lock().unwrap().remove(&req_id)
                 && let Some(tx) = ch.stream_tx
             {
                 let _ = tx.try_send(StreamFrame::Abort);

@@ -99,6 +99,7 @@ unsafe extern "C" fn ibex_enter_module(
     };
     unsafe { caller.write(entry) };
     vm.nested_rust_depth += 1;
+    vm.restarts.calls += 1;
     vm.allow_pause_active = false;
     #[cfg(not(any(feature = "jit", feature = "ssa-abi")))]
     {

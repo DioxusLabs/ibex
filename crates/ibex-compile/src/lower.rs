@@ -873,6 +873,9 @@ impl<'m, 's, 'a> Lower<'m, 's, 'a> {
         if let Some(symbol) = symbol
             && self.analysis.owners.contains_key(&symbol)
         {
+            if self.load_mapped_parameter(dst, symbol)? {
+                return Ok(());
+            }
             if let Some(slot) = self.frame_spill.binding_slot(symbol) {
                 return self.load_spilled_binding(dst, symbol, slot, name);
             }

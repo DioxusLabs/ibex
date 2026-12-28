@@ -1,6 +1,6 @@
 //! ES2024 core object, primitive wrapper, TypedArray accessor, and Proxy reflection helpers.
 
-mod arguments;
+pub(crate) mod arguments;
 
 use crate::array::{alloc_array, array_push};
 use crate::builtin_ids::BuiltinId;
@@ -865,8 +865,10 @@ pub fn dispatch_es2024(
             Err(vm.make_type_error("'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them"))
         }
         BuiltinId::TagArgumentsObj | BuiltinId::SloppyArguments => {
-            arguments::tag(vm, arg0, matches!(id, BuiltinId::SloppyArguments))
+            arguments::tag(vm, arg0, matches!(id, BuiltinId::SloppyArguments), args.len() == 1)
         }
+        BuiltinId::ParameterGet => arguments::parameter(vm, args),
+        BuiltinId::ParameterSet => arguments::set_parameter(vm, args),
         BuiltinId::SetGeneratorProto => {
             if arg0.is_object() {
                 // Compact code has no frame of its own.

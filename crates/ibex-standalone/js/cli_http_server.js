@@ -490,6 +490,11 @@ function installNodeHttp(host, ctx, listen, onHttpClientClosed) {
       if (!socket.destroyed)
         visit(socket.server?._socketPath ? "PipeWrap" : "TCPSocketWrap",socket._refed,socket);
   };
+  function discardReply(response) {
+    if (response._discarded || response._headerSent) return;
+    response._discarded = response._awaitSocket = true;
+    host.httpSrvRespAbort(response._id, true);
+  }
   const secure = new WeakMap();
   ctx.h2Servers = new WeakMap();
   const httpSocket = Base => class HttpSocket extends Base {
@@ -539,11 +544,23 @@ function installNodeHttp(host, ctx, listen, onHttpClientClosed) {
       response._requestNumber = this._requests;
       response._transport = this;
       this._upload = upload;
-      if (this._response) (this._following ??= []).push(response);
-      else {
+      if (this._response) {
+        (this._following ??= []).push(response);
+        if (this._discarding) discardReply(response);
+      } else {
         this._response = this._httpMessage = response;
         response.socket = this;
       }
+    }
+    // @ref LLP 0019.003#5-http-server — a destroyed reply keeps its place in
+    // the pipeline. The peer gets nothing after it, but the application still
+    // handles later requests. The active reply closes the connection instead.
+    _discard(response) {
+      const index = this._following?.indexOf(response) ?? -1;
+      if (index < 0 || this.destroyed || !this._connectionId || !response._discarded && response._headerSent) return false;
+      this._discarding = true;
+      this._following.slice(index).forEach(discardReply);
+      return true;
     }
     _detach(response) {
       if (this._response !== response) {
@@ -554,8 +571,9 @@ function installNodeHttp(host, ctx, listen, onHttpClientClosed) {
       this._response = this._httpMessage = null;
       this.writableNeedDrain = false;
       this.writableLength = 0;
-      while (this._following?.length && !this.destroyed) {
+      while (this._following?.length && !this.destroyed && !this._httpClosed) {
         const next = this._response = this._httpMessage = this._following.shift();
+        if (next._discarded) return;
         next.socket = this;
         this.bytesWritten += next._waitingBytes || 0;
         next.emit("socket",this);
@@ -1426,6 +1444,9 @@ function installNodeHttp(host, ctx, listen, onHttpClientClosed) {
       stopReplay(socket);
       connections.delete(id);
       finishReading(socket,bytesRead);
+      // Replies that wait for the socket can no longer be sent.
+      if (socket._following) for (const res of [socket._response, ...socket._following])
+        if (res) onHttpClientClosed(res._id);
       // @ref LLP 0019.003#5-http-server — a disconnect can strand the
       // upload reader waiting for demand after the response has ended.
       // Release the host channel even when no more reads are coming.

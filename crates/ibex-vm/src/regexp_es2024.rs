@@ -261,6 +261,19 @@ pub fn builtin_regexp_symbol_search(vm: &mut Vm, rx: Value, arg: Value) -> Resul
     if !rx.is_object() {
         return Err(vm.make_type_error("RegExp.prototype[Symbol.search] requires an object"));
     }
+    if arg.is_string() && is_plain_fast_regexp(vm, rx) {
+        // No script can tell that lastIndex was not set to 0 and back.
+        return vm.restartable(|vm| {
+            let id = unsafe { (*(vm.heap.ptr_to_raw(rx.as_ptr().unwrap()) as *const RegExpCell)).header.extra };
+            let hit = crate::regexp_js::exec_compiled_on_str(vm, id, arg.as_ptr().unwrap(), 0)?;
+            Ok(Value::from_f64(hit.map_or(-1.0, |m| m.start as f64)))
+        });
+    }
+    // Resetting lastIndex and exec are observable.
+    vm.continue_after_effects(|vm| search_with_exec(vm, rx, arg))
+}
+
+fn search_with_exec(vm: &mut Vm, rx: Value, arg: Value) -> Result<Value, Value> {
     let mut scope = vm.root_scope();
     let h_rx = scope.root(rx);
     let s_str = if arg.is_string() {
@@ -929,7 +942,18 @@ pub fn builtin_regexp_string_iter_next(vm: &mut Vm, this_val: Value) -> Result<V
     }
 }
 
+/// One step. The iterator and `lastIndex` change only after the match, so it can start again.
 pub(crate) fn step_regexp_string_iter(vm: &mut Vm, this_val: Value) -> Result<Option<Value>, Value> {
+    let mut done = false;
+    let value = vm.restartable(|vm| {
+        let next = step_once(vm, this_val)?;
+        done = next.is_none();
+        Ok(next.unwrap_or(Value::UNDEFINED))
+    })?;
+    Ok((!done).then_some(value))
+}
+
+fn step_once(vm: &mut Vm, this_val: Value) -> Result<Option<Value>, Value> {
     if !this_val.is_object() {
         return Err(vm.make_type_error("RegExpStringIterator.prototype.next requires an object"));
     }
@@ -1015,7 +1039,7 @@ pub fn builtin_string_match(vm: &mut Vm, this_val: Value, arg: Value) -> Result<
     require_coercible_str(vm, this_val, "match")?;
     if this_val.is_string() && is_plain_fast_regexp(vm, arg) {
         return crate::regexp_retry::after_lookup(vm, |vm| {
-            crate::regexp_js::string_match_regexp(vm, this_val, arg)
+            vm.restartable(|vm| crate::regexp_js::string_match_regexp(vm, this_val, arg))
         });
     }
     let mut scope = vm.root_scope();
@@ -1164,7 +1188,7 @@ pub fn builtin_string_split(
     {
         let flags = unsafe { (*(vm.heap.ptr_to_raw(re_ptr) as *const RegExpCell)).flags };
         if flags & crate::regexp::FLAG_Y == 0 {
-            return crate::regexp_js::string_split_regexp(vm, this_val, sep_arg, lim_arg);
+            return vm.restartable(|vm| crate::regexp_js::string_split_regexp(vm, this_val, sep_arg, lim_arg));
         }
     }
     let mut scope = vm.root_scope();

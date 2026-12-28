@@ -1007,7 +1007,7 @@ pub fn builtin_string_replace(
         && (h.is_plain_fast_replace)(vm, search)
     {
         return crate::regexp_retry::after_lookup(vm, |vm| {
-            (h.string_replace)(vm, this_val, search, repl, false)
+            vm.restartable(|vm| (h.string_replace)(vm, this_val, search, repl, false))
         });
     }
     let mut scope = vm.root_scope();

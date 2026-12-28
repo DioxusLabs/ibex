@@ -1,6 +1,7 @@
 # Stack profiling changes fuel for simple export getters
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Fixed. A getter that a built-in can read without a call now charges its entry tick whether or not a profiler is attached; with a profiler it then makes the call, so the getter still appears in the samples. `get.js` spends 30 units with `--fuel-profile`, `--cpu-profile`, `--pgo-feedback` and none of them, and all four stop at `--fuel 20`. Test: `deterministic_fuel_parity_with_getter_setter_reentry_profiler_on_vs_off`.
 **Systems:** VM, Inspect, Fuel
 **Author:** Codex
 **Date:** 2026-12-20

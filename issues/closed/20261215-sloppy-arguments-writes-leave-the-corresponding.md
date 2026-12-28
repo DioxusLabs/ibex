@@ -1,6 +1,7 @@
 # Sloppy arguments writes leave the corresponding parameter unchanged
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Fixed. In non-strict functions with simple parameters, a parameter and its `arguments` element now share one value, in both directions, until the element is deleted, redefined or frozen. This holds for `--script`, CommonJS and page scripts, in the interpreter, AOT, compact AOT and the JIT. Design: LLP 0005.003, Mapped arguments. Test: `arguments_share_their_values_with_parameters`.
 **Systems:** ibex-compile, ibex-vm
 **Author:** Codex
 **Date:** 2026-12-15

@@ -10,7 +10,8 @@
 //! Every hit charges deterministic runtime fuel (`Vm::charge_runtime_fuel(1)`) and only
 //! short-circuits non-recursive own-data / dense-array-slot / initialized-cell reads;
 //! proxies, prototype lookups, nested/circular accessors, sparse arrays, TDZ cells,
-//! profiler hooks, and OOM states fall back to `Vm::call_value` for exact ECMAScript semantics.
+//! and OOM states fall back to `Vm::call_value` for exact ECMAScript semantics. With a profiler, a
+//! hit pays the same fuel and then makes the call.
 //! Because no JS call frame is pushed, hits at the exact `max_frames` boundary succeed
 //! without throwing `RangeError` (non-recursive leaf reads only).
 
@@ -373,8 +374,8 @@ fn try_bound_access_prop(
     if (desc.attrs & PROP_ACCESSOR) != 0 {
         return None;
     }
-    if vm.charge_runtime_fuel(1).is_err() {
-        return Some(Err(Value::UNDEFINED));
+    if let Some(outcome) = charge_entry(vm) {
+        return outcome;
     }
     Some(Ok(read_own_slot(vm, obj_ptr, desc.slot)))
 }
@@ -420,8 +421,8 @@ fn try_closure_export_getter(
             if sv == SmallValue::EMPTY {
                 return None;
             }
-            if vm.charge_runtime_fuel(1).is_err() {
-                return Some(Err(Value::UNDEFINED));
+            if let Some(outcome) = charge_entry(vm) {
+                return outcome;
             }
             Some(Ok(vm.unpack_small_value(sv)))
         }
@@ -485,17 +486,29 @@ fn read_dense_upval_array_slot(
     {
         return None;
     }
-    if vm.charge_runtime_fuel(1).is_err() {
-        return Some(Err(Value::UNDEFINED));
+    if let Some(outcome) = charge_entry(vm) {
+        return outcome;
     }
     Some(Ok(array_get(vm, box_ptr, idx)))
+}
+
+/// Pay for the getter. Returns what to do instead of reading the value here, if anything.
+///
+/// @ref LLP 0005.004#2-dual-mode-profiler-cratesibex-inspectsrcprofilerrs — a profiler needs the
+/// call for its samples, but it must not change the fuel.
+#[inline]
+fn charge_entry(vm: &mut Vm) -> Option<Option<Result<Value, Value>>> {
+    if vm.charge_runtime_fuel(1).is_err() {
+        return Some(Some(Err(Value::UNDEFINED)));
+    }
+    vm.profiler.is_some().then_some(None)
 }
 
 /// Attempt a fuel-safe zero-frame getter read for recognized bundler interop getter shapes.
 /// Returns `None` whenever the full `Vm::call_value` path is required.
 #[inline]
 pub(crate) fn try_invoke_getter_fast(vm: &mut Vm, getter: Value) -> Option<Result<Value, Value>> {
-    if !getter.is_object() || vm.profiler.is_some() || vm.memory_exhausted() {
+    if !getter.is_object() || vm.memory_exhausted() {
         return None;
     }
     let ptr = getter.as_ptr()?;

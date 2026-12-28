@@ -62,12 +62,13 @@ impl<'a> Analysis<'a> {
     }
 
     /// True iff `arguments` node `node_id` is used exclusively as a non-mutated `arguments.length`
-    /// or `arguments[numeric_idx]` read (never mutated, deleted, called as method, or escaped).
-    fn is_readonly_raw_arguments_use(
+    /// or `arguments[idx]` read (never mutated, deleted, called as method, or escaped). The index
+    /// must be a number if `numeric_syms` names the bindings that are known to be one.
+    pub(crate) fn is_readonly_arguments_use(
         &self,
         nodes: &oxc_semantic::AstNodes<'a>,
         node_id: oxc_semantic::NodeId,
-        numeric_syms: &FxHashSet<oxc_semantic::SymbolId>,
+        numeric_syms: Option<&FxHashSet<oxc_semantic::SymbolId>>,
     ) -> bool {
         let mut cur = node_id;
         let mut parent = nodes.parent_node(cur);
@@ -84,8 +85,10 @@ impl<'a> Analysis<'a> {
             }
             AstKind::ComputedMemberExpression(m)
                 if m.object.span() == child_span
-                    && (Self::expr_is_numeric_arg_idx(&m.expression)
-                        || self.expr_is_numeric_arg_idx_with_locals(&m.expression, numeric_syms)) =>
+                    && numeric_syms.is_none_or(|syms| {
+                        Self::expr_is_numeric_arg_idx(&m.expression)
+                            || self.expr_is_numeric_arg_idx_with_locals(&m.expression, syms)
+                    }) =>
             {
                 parent.id()
             }
@@ -156,7 +159,7 @@ impl<'a> Analysis<'a> {
         if self.fns_using_arguments.is_empty() {
             return;
         }
-        let mut disqualified = FxHashSet::<u16>::default();
+        let mut disqualified = self.mapped_arguments.functions.clone();
         for node in nodes.iter() {
             let AstKind::IdentifierReference(id) = node.kind() else {
                 continue;
@@ -174,7 +177,7 @@ impl<'a> Analysis<'a> {
             };
             let ref_fn = self.owner(node.scope_id());
             if ref_fn != target_fn
-                || !self.is_readonly_raw_arguments_use(nodes, node.id(), &self.numeric)
+                || !self.is_readonly_arguments_use(nodes, node.id(), Some(&self.numeric))
             {
                 disqualified.insert(target_fn);
             }
@@ -214,7 +217,9 @@ impl<'a> Lower<'_, '_, 'a> {
                     self.default_value(input, default)?;
                 }
                 self.check_param_boundary(unit, index, param, input)?;
-                self.bind_pattern(&param.pattern, input)?;
+                if !self.bind_mapped_parameter(param, input)? {
+                    self.bind_pattern(&param.pattern, input)?;
+                }
                 self.release(mark);
             }
             if let Some(rest) = &params.rest {
@@ -333,12 +338,15 @@ impl<'a> Lower<'_, '_, 'a> {
                             )
                     })
             });
-            let tag = if simple && self.sloppy_script() {
-                592
+            let mapped = self.analysis.mapped_arguments.functions.contains(&self.id);
+            if simple && self.sloppy_script() {
+                self.call_builtin(args_reg, 592, &[args_reg])?;
+            } else if mapped {
+                // The second argument asks for the `callee` of strict code.
+                self.call_builtin(args_reg, 592, &[args_reg, args_reg])?;
             } else {
-                502
-            };
-            self.call_builtin(args_reg, tag, &[args_reg])?;
+                self.call_builtin(args_reg, 502, &[args_reg])?;
+            }
         }
         self.store_synth(SynthId::FnArguments(self.id), args_reg)?;
         self.release(mark);

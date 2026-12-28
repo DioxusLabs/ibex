@@ -848,7 +848,13 @@ export function init(host, handle) {
       this._nextWrite = this._queue.length = this.outputSize = this.writableLength = 0;
       if (this._corkedHead) this._releaseHead(false);
       if (this._id !== undefined) {
-        if (!this._finishing) {
+        if (!this._finishing && this._transport?._discard(this)) {
+          this.req._cancelBody = undefined;
+          this.req._dump();
+          this._done();
+        } else if (!this._finishing) {
+          // Requests that are already queued belong to a closing connection.
+          if (this._transport?._response === this) this._transport._httpClosed = true;
           this._transport?._detach(this);
           // httpSrvRespAbort already closes the transport. A bodyless
           // request can still be awaiting its completion tick. Closing

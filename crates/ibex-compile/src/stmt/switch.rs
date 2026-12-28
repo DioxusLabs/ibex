@@ -10,6 +10,10 @@ impl<'a> Lower<'_, '_, 'a> {
         }
         let discriminant = self.expr(&statement.discriminant)?;
         self.reset_completion();
+        // The cases are one block. A case can call a function of one that never ran.
+        for case in &statement.cases {
+            self.hoist_statements(&case.consequent)?;
+        }
         let spill_mark = self.spill_mark();
         let disc_slot = if self.is_resumable()
             && statement
@@ -111,7 +115,9 @@ impl<'a> Lower<'_, '_, 'a> {
         });
         for (case, label) in statement.cases.iter().zip(labels) {
             self.ir.bind(label);
-            self.statements_with_type_shadows(&case.consequent)?;
+            let saved = self.push_local_type_shadows(&case.consequent);
+            self.statements_non_hoisted(&case.consequent)?;
+            self.pop_type_shadows(saved);
         }
         self.controls.pop();
         self.ir.bind(end);
