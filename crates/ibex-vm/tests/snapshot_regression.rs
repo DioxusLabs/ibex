@@ -787,8 +787,12 @@ fn shrinking_an_adaptive_nursery_drops_cached_keys_above_it() {
         }
     "#;
     let shrink = r#"
-        // Most of these survive, so a minor shrinks it again.
-        for (var i = 0; i < 100000; i++) live.push({ a: i, b: [i] });
+        // Two thirds of these survive every minor, wherever it falls. That is enough to shrink the
+        // nursery, and too little for the heap to allocate in the old space instead.
+        for (var i = 0; i < 300000; i++) {
+            var next = { a: i, b: [i] };
+            if (i % 3) live.push(next);
+        }
         for (var i = 0; i < objs.length; i++)
             if (Object.keys(objs[i])[0] !== "key" + (400000 + i * 1000)) bad++;
     "#;
