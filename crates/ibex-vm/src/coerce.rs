@@ -247,6 +247,9 @@ pub fn js_add(vm: &mut Vm, a: Value, b: Value) -> Result<Value, Value> {
         return crate::string_ops::string_concat_values(vm, a, b)
             .map_err(|_| vm.make_range_error("Out of memory"));
     }
+    if let Some(res) = crate::bigint::small_binop(vm, BINOP_ADD_N, a, b) {
+        return res.map_err(|_| vm.make_range_error("Out of memory"));
+    }
     let saved = vm.push_root(a);
     vm.push_root(b);
     let pa = match to_primitive(vm, vm.root_at(saved), PrimHint::Default) {
@@ -314,6 +317,9 @@ pub fn js_add(vm: &mut Vm, a: Value, b: Value) -> Result<Value, Value> {
 /// Dispatch all numeric binary operators (`-`, `*`, `/`, `%`, `&`, `|`, `^`, `<<`, `>>`, `>>>`, `AddN`)
 /// with full `ToNumeric` (`ToPrimitive`) and BigInt semantics.
 pub fn js_num_binop(vm: &mut Vm, op: u32, a: Value, b: Value) -> Result<Value, Value> {
+    if let Some(res) = crate::bigint::small_binop(vm, op, a, b) {
+        return res.map_err(|_| vm.make_range_error("Out of memory"));
+    }
     // Both conversions are pure and cannot collect. Keep the rooted
     // left-to-right path for any operand that may call guest code or throw.
     let (na, nb) = if (a.is_string() || a.is_number()) && (b.is_string() || b.is_number()) {
