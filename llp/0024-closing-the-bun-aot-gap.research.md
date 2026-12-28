@@ -912,7 +912,7 @@ Together this takes the reconciler from 10.63 to 9.96 ms per iteration and serve
 
 A value that is only used as a number lives in a C `double` from its definition to its uses, so loops over fractions allocate no boxes. A comparison of two such values still tries small integers first. A constant operand of a bitwise operator is part of the code. An element of a typed array or of an array of doubles goes there directly, and a store of such a number does too. The checks are those of the interpreter: a live buffer of a fixed length, an index inside it, and storage that is neither shared nor frozen.
 
-A hole or an index outside an array is `undefined` without a lookup while no prototype has indexed keys.
+A hole or an index outside an array is `undefined` without a lookup while no prototype has indexed keys. An index behind the end of a string always is, because the prototypes of a string are frozen in every realm that compact code runs in. Loops that scan too far then often use that `undefined` as a key. Such a read of a plain object looks for the name `"undefined"` in the table of string keys. Together the two take Fuse.js, where 45% of the keyed reads are of this kind, from 39.9 to 18.5 ms per iteration (M4 Pro).
 
 The compact sort with a compiled comparator also stops before a full 1,024-element charge. It checks room for the snapshot before the first callback. Its two arrays of 16-bit indices together use four bytes per element on the native stack.
 

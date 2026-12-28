@@ -1217,6 +1217,8 @@ pub unsafe extern "C" fn ibex_slow_get_by_val(
     if obj.is_object() {
         let ptr = obj.as_ptr().unwrap();
         let hdr = unsafe { *(vm.heap.ptr_to_raw(ptr) as *const CellHeader) };
+        // The name is a string that the VM keeps, so the cache can hold it.
+        let key = if key.is_undefined() && hdr.kind() == Some(CellKind::Object) { Value::from_string(vm.state.typeof_strs[0]) } else { key };
         if key.is_symbol() && let Some(r) = crate::object_fast::fast_get_by_val_symbol(vm, obj, ptr, hdr, key) { return r; }
         if key.is_number() && let Some(r) = crate::modules_rt::fast_get_by_val_i16(vm, obj, ptr, hdr, key) { return r; }
         match hdr.kind() {
