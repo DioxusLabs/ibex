@@ -110,9 +110,6 @@ impl Parser {
     }
 
     fn parse_unicode_property(&mut self, negated: bool) -> Result<(UnicodeProperty, bool), String> {
-        if !self.unicode() {
-            return Err("Unicode property escapes require the 'u' flag in RegExp".into());
-        }
         if self.bump() != Some(b'{' as u16) {
             return Err("Invalid Unicode property escape in RegExp: expected '{'".into());
         }
@@ -454,7 +451,7 @@ impl Parser {
                 Ok(None)
             }
             c if c == b'p' as u16 || c == b'P' as u16 => {
-                if self.unicode() || self.peek() == Some(b'{' as u16) {
+                if self.unicode() {
                     let (prop, neg) = self.parse_unicode_property(c == b'P' as u16)?;
                     cc.unicode_props.push((prop, neg));
                     Ok(None)
@@ -480,7 +477,7 @@ impl Parser {
             c if c == b'b' as u16 => Ok(Ast::WordBoundary(false)),
             c if c == b'B' as u16 => Ok(Ast::WordBoundary(true)),
             c if c == b'p' as u16 || c == b'P' as u16 => {
-                if self.unicode() || self.peek() == Some(b'{' as u16) {
+                if self.unicode() {
                     if self.flags & crate::regexp::FLAG_V != 0
                         && let Some(strings) = self.string_property(c == b'P' as u16)?
                     {

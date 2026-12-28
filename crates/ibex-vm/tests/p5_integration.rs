@@ -310,13 +310,23 @@ const checks = [
     Array.from(Uint8Array.from([1, 2, 3], x => x * 10)).join(",") === "10,20,30",
     Array.from(Int32Array.of(-1, 0, 7)).join(",") === "-1,0,7",
 ];
-let noURejected = false;
-try { new RegExp("\\p{L}"); } catch (e) { noURejected = e instanceof SyntaxError; }
+// Without `u` or `v` these are the letters p and P, and only digits in the braces make a count.
+const letters = [
+    /^\p{L}$/.test("p{L}"),
+    !/\p{L}/.test("é"),
+    /^\P{L}$/i.test("p{l}"),
+    /^\p{2}\P{1,2}$/.test("ppPP"),
+    /^[\p{L}]+$/.test("{L}p"),
+    !/[\p{L}]/.test("a"),
+    /^[^\P{L}]$/.test("p"),
+    /^\p\P[\p]$/.test("pPp"),
+    /^\p{L}$/v.test("é"),
+].every(Boolean);
 let badPropRejected = false;
 try { new RegExp("\\p{NoSuchProperty}", "u"); } catch (e) { badPropRejected = e instanceof SyntaxError; }
 let badSyntaxRejected = false;
 try { new RegExp("\\p{L", "u"); } catch (e) { badSyntaxRejected = e instanceof SyntaxError; }
-globalThis.reOut = checks.every(Boolean) + "|" + noURejected + "|" + badPropRejected + "|" + badSyntaxRejected;
+globalThis.reOut = checks.every(Boolean) + "|" + letters + "|" + badPropRejected + "|" + badSyntaxRejected;
 "#;
     assert_eq!(eval_global_str(&mut vm, script, "reOut"), "true|true|true|true");
 }
