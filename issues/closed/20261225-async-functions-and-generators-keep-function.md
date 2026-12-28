@@ -1,6 +1,7 @@
 # Async functions and generators keep Function.prototype in their cell
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** A function records that its prototype was set to `Function.prototype`, `instanceof` checks the prototype of the function's kind, and `bind` uses the prototype of its target. Covered by `async_functions_and_generators_follow_a_replaced_prototype`.
 **Systems:** VM
 **Author:** Tomasz Sapeta
 **Date:** 2026-12-25

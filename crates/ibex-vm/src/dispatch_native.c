@@ -117,18 +117,6 @@ int ibex_try_str_indexof_1(
     return 1;
 }
 
-#define FUNC_FLAG_ASYNC_OR_GENERATOR ((1u << 2) | (1u << 3))
-
-/* Async functions and generators also have `Function.prototype` in their `proto` field, but
- * inherit from other prototypes. The flags of a function in another module are not known here. */
-static inline int inherits_function_proto(const VmState *vm, const uint8_t *fn) {
-    if (*fn != CELL_CLOSURE) return 1;
-    uint32_t id = rd_u32(fn + OFF_HDR_EXTRA);
-    return rd_u32(fn + OFF_CL_MOD_ID) == vm->cur_module_id && id < vm->num_funcs
-        && vm->funcs[id].code != NULL
-        && (vm->funcs[id].flags & FUNC_FLAG_ASYNC_OR_GENERATOR) == 0u;
-}
-
 static inline void check_native_args(VmState *vm, uint8_t *cage, uint64_t *out_res) {
     IBEX_ASSERT(vm != NULL && cage != NULL && out_res != NULL);
     IBEX_ASSERT((vm->nursery_ptr & 7u) == 0u && vm->nursery_ptr >= vm->nursery_start && vm->nursery_ptr <= vm->nursery_end);

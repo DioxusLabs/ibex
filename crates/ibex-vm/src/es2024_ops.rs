@@ -1233,7 +1233,7 @@ pub fn prototype_of(vm: &Vm, val: Value) -> HeapPtr32 {
         Some(CellKind::Array) => unsafe { (*(raw as *const ibex_heap::ArrayCell)).proto },
         Some(CellKind::Closure) => {
             let p = unsafe { (*(raw as *const ibex_heap::ClosureCell)).proto };
-            if p == vm.roots.intrinsics.function_proto {
+            if p == vm.roots.intrinsics.function_proto && hdr.flags() & ibex_heap::FLAG_FN_CUSTOM_PROTO == 0 {
                 match closure_async_gen_flags(vm, ptr) {
                     (true, true) => async_generator_fn_proto(vm),
                     (false, true) => generator_fn_proto(vm),

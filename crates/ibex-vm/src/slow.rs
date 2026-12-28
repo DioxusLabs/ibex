@@ -415,43 +415,33 @@ pub unsafe extern "C" fn ibex_slow_ge(state: *mut VmState, a_raw: u64, b_raw: u6
     }
 }
 
+/// Compiled code keeps no roots across `typeof`, so this must not allocate. The names exist
+/// from the start of the realm, in the order of `ibex_bc::spec::typeof_tag`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ibex_slow_typeof(state: *mut VmState, v_raw: u64) -> u64 {
     let mut vm_guard = unsafe { vm_from_state(state) };
     let vm: &mut Vm = &mut vm_guard;
     let v = Value(v_raw);
-    let tag = if v.is_number() {
-        "number"
-    } else if v.is_undefined() || v.is_empty() {
-        "undefined"
-    } else if v.is_null() {
-        "object"
+    let name = if v.is_undefined() || v.is_empty() {
+        0
     } else if v.is_bool() {
-        "boolean"
+        2
+    } else if v.is_number() {
+        3
     } else if v.is_string() {
-        "string"
+        4
     } else if v.is_symbol() {
-        "symbol"
+        5
     } else if v.is_bigint() {
-        "bigint"
-    } else if v.is_host_cap() {
-        "object"
-    } else if v.is_object() {
-        if crate::proxy::is_callable(vm, v) {
-            "function"
-        } else {
-            "object"
-        }
+        6
+    } else if v.is_object() && crate::proxy::is_callable(vm, v) {
+        7
+    } else if v.is_object() || v.is_null() || v.is_host_cap() {
+        1
     } else {
-        "undefined"
+        0
     };
-    match vm.alloc_str(tag) {
-        Ok(p) => Value::from_string(p).raw(),
-        Err(_) => {
-            vm.state.status = DISPATCH_OOM;
-            Value::UNDEFINED.raw()
-        }
-    }
+    Value::from_string(vm.roots.intrinsics.typeof_strs[name]).raw()
 }
 
 #[unsafe(no_mangle)]

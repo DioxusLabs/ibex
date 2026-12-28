@@ -823,7 +823,13 @@ impl<'a> Lower<'_, '_, 'a> {
 
         let ret = self.alloc()?;
         // The direct path keeps the arguments live while building the builtin window.
-        if self.needs_argument_array(arguments)
+        if let Some(&target_fn) = self.analysis.fn_new_target.get(&self.id) {
+            // The frame of an arrow function does not know `new.target`.
+            let new_target = self.alloc()?;
+            self.load_synth(new_target, SynthId::ArrowNewTarget(target_fn))?;
+            let arr = self.argument_array(arguments)?;
+            self.call_builtin(ret, BUILTIN_CALL_SUPER_SPREAD, &[base, raw_this, arr, new_target])?;
+        } else if self.needs_argument_array(arguments)
             || self.next_reg as usize + 2 * arguments.len() + 4 > 256
         {
             let arr = self.argument_array(arguments)?;

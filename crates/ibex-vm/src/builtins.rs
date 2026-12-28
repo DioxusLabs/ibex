@@ -45,6 +45,7 @@ pub fn call_builtin(
                 | BuiltinId::WeakSetCtor
                 | BuiltinId::ObjectAssign
                 | BuiltinId::CopyDataProperties
+                | BuiltinId::ForInKeys
                 | BuiltinId::ArrayFrom
                 // An iterator that has already advanced cannot be read again.
                 | BuiltinId::ArrayAppendIterable
@@ -730,6 +731,7 @@ fn call_builtin_inner(
         | BuiltinId::QueueMicrotask
         | BuiltinId::AwaitPromiseThen
         | BuiltinId::AsyncFromSyncFulfill
+        | BuiltinId::AsyncFromSyncStep
         | BuiltinId::AsyncGenRequest
         | BuiltinId::AsyncGenAwait
         | BuiltinId::AsyncGenSettle

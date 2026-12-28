@@ -386,7 +386,7 @@ IBEX_ALWAYS_INLINE int fixed_view(
     if ((receiver & PTAG_MASK) != PTAG_OBJECT) return 0;
     const uint8_t *view = cage + (uint32_t)receiver;
     uint32_t meta = rd_u32(view);
-    if ((meta & (0xffu | FLAG_TA_AUTO_LEN)) != CELL_TYPED_ARRAY || (meta >> 16) > 8) return 0;
+    if ((meta & (0xffu | FLAG_TA_SLOW_LEN)) != CELL_TYPED_ARRAY || (meta >> 16) > 8) return 0;
     uint32_t ab = rd_u32(view + OFF_TA_BUFFER);
     if (!ab ||
         (rd_u32(cage + ab) & (255u | FLAG_AB_RESIZABLE | FLAG_AB_SHARED)) != CELL_ARRAY_BUFFER ||

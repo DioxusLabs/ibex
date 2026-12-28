@@ -1,6 +1,7 @@
 # Compact AOT code charges less fuel than the interpreter in one program
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Inlined compact code read a property once where the program reads it twice after an effect, so a getter ran once. That was also a wrong result when the getter had side effects. A read after an effect is no longer reused. Covered by `aot_compact_way_runs_a_getter_for_each_read_ubsan`.
 **Systems:** AOT, Fuel
 **Author:** Claude Code
 **Date:** 2026-12-28

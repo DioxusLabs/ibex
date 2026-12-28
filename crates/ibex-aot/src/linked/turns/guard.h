@@ -46,7 +46,7 @@ static int check_view(const VmState *vm, uint64_t value, unsigned type, View *v)
     uint32_t meta = word(t);
     if ((uint8_t)meta != CELL_TYPED_ARRAY || (meta >> 16) != type)
         return 0;
-    if (meta & (FLAG_TA_AUTO_LEN | FLAG_TA_CUSTOM_PROTO) || word(t + OFF_TA_PROPS))
+    if (meta & (FLAG_TA_SLOW_LEN | FLAG_TA_CUSTOM_PROTO) || word(t + OFF_TA_PROPS))
         return 0;
     uint32_t ab = word(t + OFF_TA_BUFFER);
     if (!ab || (word(c + ab) & (255u | FLAG_AB_RESIZABLE | FLAG_AB_SHARED)) != CELL_ARRAY_BUFFER)

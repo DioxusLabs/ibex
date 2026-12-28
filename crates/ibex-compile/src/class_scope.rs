@@ -551,10 +551,16 @@ impl<'a> Analysis<'a> {
             }
         }
 
-        // 9b. Wire lexical `new.target` capture for arrow functions referencing `new.target`.
+        // 9b. Wire lexical `new.target` capture for arrow functions referencing `new.target`, or
+        // passing it on with `super()`.
         for node in nodes.iter() {
-            if let AstKind::NewTarget(nt) = node.kind() {
-                let f_id = self.effective_owner_for_span(node.scope_id(), nt.span);
+            let span = match node.kind() {
+                AstKind::NewTarget(nt) => Some(nt.span),
+                AstKind::CallExpression(c) if matches!(c.callee, Expression::Super(_)) => Some(c.span),
+                _ => None,
+            };
+            if let Some(span) = span {
+                let f_id = self.effective_owner_for_span(node.scope_id(), span);
                 if !self.functions[f_id as usize].is_arrow() {
                     continue;
                 }

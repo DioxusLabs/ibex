@@ -1,6 +1,7 @@
 # super() in an arrow function loses new.target
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** `super()` in an arrow function passes the captured `new.target`. Covered by `super_in_an_arrow_function_passes_new_target`.
 **Systems:** Compiler, VM
 **Author:** Charlie Cheever
 **Date:** 2026-12-25

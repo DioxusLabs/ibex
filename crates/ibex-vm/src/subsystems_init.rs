@@ -1223,8 +1223,9 @@ fn call_promise_subsys(
         BuiltinId::PromiseFinallyHandler => crate::promise_es2024::builtin_promise_finally_handler(vm, args),
         BuiltinId::PromiseCombCallback => crate::promise_es2024::builtin_promise_comb_callback(vm, this, args),
         BuiltinId::AwaitPromiseThen => crate::promise_es2024::builtin_await_promise_then(vm, args),
+        BuiltinId::AsyncFromSyncStep => crate::promise_es2024::builtin_async_from_sync_step(vm, args),
         BuiltinId::AsyncFromSyncFulfill => {
-            crate::promise_es2024::builtin_async_from_sync_fulfill(vm, args, bound_cap)
+            crate::promise_es2024::builtin_async_from_sync_fulfill(vm, this, args, bound_cap)
         }
         BuiltinId::AsyncGenRequest => crate::promise::async_gen::request(vm, args),
         BuiltinId::AsyncGenAwait => crate::promise::async_gen::await_value(vm, args),

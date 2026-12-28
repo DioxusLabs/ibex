@@ -276,6 +276,35 @@ fn regexp_prototype_check_survives_gc_but_never_a_mutation() {
 }
 
 #[test]
+fn appending_a_number_to_a_long_string_keeps_its_storage() {
+    use ibex_heap::{CellHeader, CellKind};
+
+    for step in ["s += i", "s = `${s}${i}`", "s += i / 2", "s += -i", "s += i % 2 === 0", "s += null"] {
+        let mut vm = Vm::new(VmConfig { lockdown: false, ..VmConfig::default() }).unwrap();
+        vm.run_module(compile(&format!(
+            r#"
+            let s = "a".repeat(300), expected = [s], early;
+            for (let i = 0; i < 2000; i++) {{
+                const before = s.length;
+                {step};
+                expected.push(s.slice(before));
+                if (i === 1000) early = s;
+            }}
+            globalThis.text = s;
+            const branch = early + 1;
+            globalThis.ok = expected.join("") === s && s.startsWith(early) && branch === early.concat("1");
+            "#
+        )))
+        .unwrap();
+        assert_eq!(vm.get_global("ok"), Value::TRUE, "{step}");
+        // A copy for each number would stay inline at this length.
+        let text = vm.get_global("text").as_ptr().unwrap();
+        let kind = unsafe { (*(vm.heap.ptr_to_raw(text) as *const CellHeader)).kind() };
+        assert_eq!(kind, Some(CellKind::StringExternal), "{step}");
+    }
+}
+
+#[test]
 fn medium_string_appends_keep_prefixes_and_promote_a_growing_chain() {
     use ibex_heap::{CellHeader, CellKind};
 

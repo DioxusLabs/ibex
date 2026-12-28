@@ -169,7 +169,7 @@ pub(crate) fn emit_typed_numeric_loop(
         // Limit the new header to ordinary packed doubles. This also lets C
         // eliminate the per-access element-kind switch in the scalar body.
         if !captured {
-            let _ = writeln!(out, "          if (_ak == CELL_TYPED_ARRAY && (_am & FLAG_TA_AUTO_LEN) == 0u{frozen_chk}) {{");
+            let _ = writeln!(out, "          if (_ak == CELL_TYPED_ARRAY && (_am & FLAG_TA_SLOW_LEN) == 0u{frozen_chk}) {{");
             let _ = writeln!(out, "              uint32_t _abo, _tap, _av; {ptr_ty}_dp; memcpy(&_abo, _ao + 8, 4); memcpy(&_tap, _ao + 32, 4); uint16_t _tk = (uint16_t)(_am >> 16);");
             let _ = writeln!(out, "              if (_abo != 0u{ta_props_ok} && {tk_ok} && {resolve_fn}(vm, _ao, &_dp, &_av)) {{ const uint8_t *_ab = cage + _abo; uint32_t _abm; memcpy(&_abm, _ab, 4); if ((_abm & 0xffu) == CELL_ARRAY_BUFFER && (_abm & FLAG_AB_RESIZABLE) == 0u) {{ uint32_t _es = (_tk <= 2u) ? 1u : ((_tk <= 4u) ? 2u : ((_tk == 8u) ? 8u : 4u)); uint32_t _maxe = _av / _es; if (1{ta_len_ok}) {{ _tdp_{a} = _dp; _tlen_{a} = _al < _maxe ? _al : _maxe; _ttk_{a} = _tk; }} else _tnl_ok = 0; }} else _tnl_ok = 0; }} else _tnl_ok = 0;");
             let _ = writeln!(out, "          }} else");

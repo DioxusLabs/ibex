@@ -1,6 +1,7 @@
 # Snapshot bytes depend on unused space after inline strings
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** The snapshot writer clears the unused bytes after inline strings in its copy. Covered by `snapshot_bytes_do_not_depend_on_unused_space_after_strings`.
 **Systems:** ibex-vm, ibex-heap
 **Author:** Codex
 **Date:** 2026-12-14

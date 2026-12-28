@@ -130,7 +130,14 @@ export function init(host,connect,createRepl) {
     let scheduleGC = ctx.exposeGC ? values.encode(fn => { setImmediate(fn); }) : undefined;
     function run(bytes,ms,operation,load,file) {
       const input = serialize([values.changes(),operation,load && values.encode(load),evalLoader,scheduleGC]);
-      const output = host(3,sandbox,bytes,input,ms,strings,dispatch,afterEvaluate,wasm,file);
+      let output;
+      try { output = host(3,sandbox,bytes,input,ms,strings,dispatch,afterEvaluate,wasm,file); }
+      catch (e) {
+        // The globals that the script set before it was stopped are still
+        // in the other context. Any reflection request brings them back.
+        if (e?.code === "ERR_SCRIPT_EXECUTION_TIMEOUT") run(undefined,0,[0,"extensible"]);
+        throw e;
+      }
       evalLoader = scheduleGC = undefined;
       // A thenable can enqueue work long after its script returned, for
       // example when a timer calls a resolver from the other context.

@@ -908,8 +908,8 @@ static int ibex_try_ta_set_fast(
     memcpy(&dhdr, dst, 8);
     memcpy(&shdr, src, 8);
     uint32_t dmeta = (uint32_t)dhdr, smeta = (uint32_t)shdr;
-    if (__builtin_expect((dmeta & (0xffu | FLAG_TA_AUTO_LEN)) != CELL_TYPED_ARRAY
-                         || (smeta & (0xffu | FLAG_TA_AUTO_LEN)) != CELL_TYPED_ARRAY, 0)) return 0;
+    if (__builtin_expect((dmeta & (0xffu | FLAG_TA_SLOW_LEN)) != CELL_TYPED_ARRAY
+                         || (smeta & (0xffu | FLAG_TA_SLOW_LEN)) != CELL_TYPED_ARRAY, 0)) return 0;
     uint32_t dkind = dmeta >> 16, skind = smeta >> 16;
     if (__builtin_expect(dkind != skind, 0)) return 0;
     uint32_t dlen = (uint32_t)(dhdr >> 32), slen = (uint32_t)(shdr >> 32);
@@ -953,7 +953,7 @@ static int ibex_try_ta_subarray_fast(
     const uint8_t *ta = cage + (uint32_t)slow_this;
     uint64_t thdr; memcpy(&thdr, ta, 8);
     uint32_t tmeta = (uint32_t)thdr;
-    if (__builtin_expect((tmeta & (0xffu | FLAG_TA_CUSTOM_PROTO | FLAG_TA_AUTO_LEN)) != CELL_TYPED_ARRAY, 0)) return 0;
+    if (__builtin_expect((tmeta & (0xffu | FLAG_TA_CUSTOM_PROTO | FLAG_TA_SLOW_LEN)) != CELL_TYPED_ARRAY, 0)) return 0;
     uint32_t kind = tmeta >> 16;
     uint32_t elem_size = 0u, proto = 0u;
     if (kind == 0u) { elem_size = 1u; proto = vm->uint8_array_proto; }
@@ -1121,7 +1121,7 @@ int ibex_try_call_w16_fast(
         const uint8_t *ta = cage + (uint32_t)slow_this;
         uint64_t thdr; memcpy(&thdr, ta, 8);
         uint32_t tmeta = (uint32_t)thdr;
-        if (__builtin_expect((tmeta & (0xffu | FLAG_TA_AUTO_LEN)) != CELL_TYPED_ARRAY, 0)) return 0;
+        if (__builtin_expect((tmeta & (0xffu | FLAG_TA_SLOW_LEN)) != CELL_TYPED_ARRAY, 0)) return 0;
         uint32_t kind = tmeta >> 16;
         if (__builtin_expect(kind != 0u && kind != 5u && kind != 8u, 0)) return 0;
         uint32_t buf_off, byte_off, ept_h;

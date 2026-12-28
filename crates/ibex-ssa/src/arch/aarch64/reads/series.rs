@@ -1,6 +1,6 @@
 //! @ref LLP 0032.003#2.2 — private view checks cover a call-free sequence in one block.
 use super::*;
-use ibex_heap::{FLAG_AB_RESIZABLE, FLAG_AB_SHARED, FLAG_TA_AUTO_LEN, TypedArrayKind};
+use ibex_heap::{FLAG_AB_RESIZABLE, FLAG_AB_SHARED, FLAG_TA_AUTO_LEN, FLAG_TA_OTHER_LEN, TypedArrayKind};
 
 #[cfg(not(feature = "jit"))]
 mod gather;
@@ -219,7 +219,7 @@ impl Arm64Emitter<'_> {
         a.cbz_w(X_SCR0, slow);
         a.add_x_uxtw(X_SCR2, X_CAGE, X_SCR0);
         a.ldr_w(KIND, X_SCR2, 0);
-        a.mov_imm64(X_SCR1, u64::from(0xff | FLAG_TA_AUTO_LEN | frozen));
+        a.mov_imm64(X_SCR1, u64::from(0xff | FLAG_TA_AUTO_LEN | FLAG_TA_OTHER_LEN | frozen));
         a.and_w(X_SCR1, KIND, X_SCR1);
         a.cmp_w_imm(X_SCR1, u32::from(CELL_TYPED_ARRAY));
         a.b_cond(ArmCond::Ne, slow);

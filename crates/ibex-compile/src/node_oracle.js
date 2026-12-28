@@ -262,6 +262,8 @@ function executeIbc(blob, widths) {
               case 572:if(ba.length===1)r[a]=new Promise(f=>f(ba[0]));else if(ba.length===2){const d=Boolean(ba[1]);r[a]=Promise.resolve(ba[0]).then(v=>({value:v,done:d}));}else{Promise.resolve(ba[0]).then(ba[1],ba[2]);r[a]=undefined;}break;
               case 574:{const [dst,s]=ba;if(s!=null){const o=Object(s);for(const k of Reflect.ownKeys(o)){const d=Object.getOwnPropertyDescriptor(o,k);if(d&&d.enumerable)Object.defineProperty(dst,k,{value:o[k],writable:true,enumerable:true,configurable:true});}}r[a]=dst;break;}
               case 575:{const out=[];for(;;){const res=Reflect.apply(ba[1],ba[0],[]);if(!res||(typeof res!=='object'&&typeof res!=='function'))throw new TypeError('Iterator result is not an object');if(res.done)break;out.push(res.value);}r[a]=out;break;}
+              case 604:r[a]=Object(ba[0]);break;
+              case 605:{const [v,d,it]=ba,done=Boolean(d);r[a]=it===null?Promise.reject(v):Promise.resolve(v).then(value=>({value,done}),e=>{if(!done&&it){try{it.return?.();}catch{}}throw e;});break;}
               case 586:
                 for(const decl of ba[0].split('\0')){
                   const name=decl.slice(1), kind=decl[0];

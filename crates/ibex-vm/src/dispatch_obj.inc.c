@@ -732,7 +732,7 @@
                 slow_ret_ip = ip + OP_LEN_GET_LENGTH; slow_argc = OP_LEN_GET_LENGTH;
                 goto L_call_proxy_get_slow;
             }
-            if (kind == CELL_TYPED_ARRAY && (meta & FLAG_TA_AUTO_LEN) == 0u) {
+            if (kind == CELL_TYPED_ARRAY && (meta & FLAG_TA_SLOW_LEN) == 0u) {
                 uint32_t ab_off, ta_props;
                 memcpy(&ab_off, obj + 8, 4);
                 memcpy(&ta_props, obj + 32, 4);

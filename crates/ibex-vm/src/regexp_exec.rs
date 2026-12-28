@@ -1412,6 +1412,10 @@ impl CompiledRegExp {
                         charge_steps(steps_left, cost)?;
                         hit
                     } else {
+                        // Nested assertions call this function again.
+                        if crate::native_stack::low() == Some(true) {
+                            return Err(RegExpError::StackOverflow);
+                        }
                         let mut sub_s = scratch.sub_pool.take().unwrap_or_default();
                         sub_s.prepare(cap_len, prog_len);
                         sub_s.caps.copy_from_slice(&scratch.caps);

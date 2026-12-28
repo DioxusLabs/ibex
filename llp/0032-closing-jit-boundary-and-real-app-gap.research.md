@@ -2360,7 +2360,7 @@ Use three complete V8 v7 runs per engine on CPUs 46–49. Each value is the medi
 
 The overall score rose 15.1%. DeltaBlue improved 53.5% and Crypto 85.7%. All eight still trail both other engines. The fixed-work output matched Node and Bun with 77,521,201 Ibex ticks at both adaptive compilation and threshold four.
 
-All 310 full application comparisons and 700 partial budget comparisons matched the interpreter. Across 2,012 generated collection and arithmetic programs, 12,072 comparisons matched output, status and fuel against the interpreter under the same GC setting. In one Proxy case the fuel count changed across GC settings in both builds and both modes. See the [reduced reproducer](../issues/20261212-proxy-index-reads-change-fuel-under.md).
+All 310 full application comparisons and 700 partial budget comparisons matched the interpreter. Across 2,012 generated collection and arithmetic programs, 12,072 comparisons matched output, status and fuel against the interpreter under the same GC setting. In one Proxy case the fuel count changed across GC settings in both builds and both modes. See the [reduced reproducer](../issues/closed/20261212-proxy-index-reads-change-fuel-under.md).
 
 The workspace passed 1,322 tests with two ignored. With forced GC the heap, SSA and VM suites passed 23, 211 and 113 tests. SSA without default features passed 17. The release executable at threshold four passed 107 core Test262 cases, five real libraries and 73 conformance cases. Workspace Clippy passed with warnings denied.
 

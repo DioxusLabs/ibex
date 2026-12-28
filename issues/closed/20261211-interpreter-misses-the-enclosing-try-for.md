@@ -1,6 +1,7 @@
 # Interpreter misses the enclosing try for an exception from a cached accessor
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** The interpreter already catches these errors on main. `aot_shared_exits_keep_throw_pc_stack_fuel_and_gc` now checks the interpreter for this case and compares compiled code with it.
 **Systems:** ibex-vm
 **Author:** Claude
 **Date:** 2026-12-11

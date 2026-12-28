@@ -620,14 +620,7 @@ pub(super) fn emit(
             bid,
         } if bid == BuiltinId::ForInKeys as u16 => {
             a.mov_rm64(SCR0, REGS, offset(base));
-            forward::untag_object(a, miss);
-            a.movzx_rm8_sib(SCR1, R_CAGE, SCR0, 1, 0);
-            a.cmp32_ri(SCR1, CELL_OBJECT as i32);
-            a.jcc(Cc::Ne, miss);
-            a.mov_rm32_sib(SCR1, R_CAGE, SCR0, 1, OBJ_OFF_PROTO as i32);
-            a.mov_rm32(SCR2, R_VM, VM_OFF_OBJECT_PROTO as i32);
-            a.cmp32_rr(SCR1, SCR2);
-            a.jcc(Cc::Ne, miss);
+            forward::untag_ordinary(a, miss);
             a.mov_rm32(
                 SCR1,
                 R_VM,

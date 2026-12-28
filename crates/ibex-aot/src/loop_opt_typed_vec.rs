@@ -553,7 +553,7 @@ pub(crate) fn emit_typed_sum_loop(
     }
     let _ = writeln!(out, "                const uint8_t *_dp = NULL; uint16_t _tk = 0xffffu;");
     let _ = writeln!(out, "                uint32_t _ak = _meta & 0xffu;");
-    let _ = writeln!(out, "                if (_ak == CELL_TYPED_ARRAY && (_meta & FLAG_TA_AUTO_LEN) == 0u) {{");
+    let _ = writeln!(out, "                if (_ak == CELL_TYPED_ARRAY && (_meta & FLAG_TA_SLOW_LEN) == 0u) {{");
     let _ = writeln!(out, "                    uint16_t _k0 = (uint16_t)(_meta >> 16); uint32_t _av = 0u, _abo, _tap, _tah; memcpy(&_abo, _o + 8, 4); memcpy(&_tah, _o + 24, 4); memcpy(&_tap, _o + 32, 4);");
     let tap_chk = if top_tested { " && _tap == 0u" } else { "" };
     let _ = writeln!(out, "                    if (_abo != 0u{tap_chk} && _k0 <= 8u && _lim <= _len && ept_resolve_typed_array_ro(vm, _o, &_dp, &_av)) {{");

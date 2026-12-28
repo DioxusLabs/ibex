@@ -100,7 +100,7 @@ LN_IN uint8_t *ln_view(const VmState *vm, uint32_t o, uint64_t h, uint32_t i, ui
     const uint8_t *cage = LN_CAGE;
     uint32_t buffer = LF(o + OFF_TA_BUFFER), handle = LF(o + OFF_TA_EPT), k = (uint16_t)(h >> 16);
     *kind = k;
-    if (UNLIKELY(i >= h >> 32) || UNLIKELY(h & FLAG_TA_AUTO_LEN) || UNLIKELY(k > 8u) || UNLIKELY(handle - 1u >= EPT_ARENA_BIT - 1u) || UNLIKELY(LF(buffer + OFF_AB_EPT) != handle)
+    if (UNLIKELY(i >= h >> 32) || UNLIKELY(h & FLAG_TA_SLOW_LEN) || UNLIKELY(k > 8u) || UNLIKELY(handle - 1u >= EPT_ARENA_BIT - 1u) || UNLIKELY(LF(buffer + OFF_AB_EPT) != handle)
         || UNLIKELY(LH(buffer) & (FLAG_AB_RESIZABLE | FLAG_AB_SHARED))) return NULL;
     const EptEntry *e = &vm->ept_entries[handle & EPT_INDEX_MASK];
     if (write && UNLIKELY((uint8_t)e->tag_flags != EPT_KIND_BUFFER)) return NULL;
@@ -479,7 +479,7 @@ LN_LEAF uint32_t lq_ta_len(uint32_t o) {
     LN_VM;
     uint64_t h = LH(o);
     uint32_t ab = LF(o + OFF_TA_BUFFER), ta_h = LF(o + OFF_TA_EPT), w1 = (uint32_t)(h >> 32);
-    if (UNLIKELY(h & FLAG_TA_AUTO_LEN) || UNLIKELY(w1 >= (1u << 28)) || UNLIKELY(ab == 0) || UNLIKELY(LF(o + OFF_TA_PROPS) != 0)
+    if (UNLIKELY(h & FLAG_TA_SLOW_LEN) || UNLIKELY(w1 >= (1u << 28)) || UNLIKELY(ab == 0) || UNLIKELY(LF(o + OFF_TA_PROPS) != 0)
         || UNLIKELY((LH(ab) & (0xffu | FLAG_AB_RESIZABLE)) != CELL_ARRAY_BUFFER) || UNLIKELY(LF(ab + OFF_AB_EPT) != ta_h)
         || UNLIKELY(ta_h - 1u >= EPT_ARENA_BIT - 1u) || UNLIKELY((uint8_t)vm->ept_entries[ta_h & EPT_INDEX_MASK].tag_flags != EPT_KIND_BUFFER)) return SV_EMPTY;
     return SMI(w1);

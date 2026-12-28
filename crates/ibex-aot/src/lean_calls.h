@@ -909,7 +909,7 @@ LN_NI uint32_t ln_builtin_slow(LRoot *top, uint32_t bid, const uint32_t *args, u
         else if (bid == 14u && argc == 1u && (w[0] & PTAG_MASK) == PTAG_OBJECT) { r = w[0]; hit = 1; }
         else if (bid == 409u || bid == BID_REFLECT_APPLY) hit = ibex_try_call_native_fast(vm, cage, bid, ETAG_UNDEFINED, w, argc, &r);
         else if (bid == 572u) hit = ibex_try_await_promise_pending_fast(vm, cage, w, argc, &r);
-        else if (bid == 14u || bid == 170u || bid == 250u || bid == 410u || bid == 411u || bid == 568u || bid == 571u || bid == 574u || bid == 575u)
+        else if (bid == 14u || bid == 170u || bid == 250u || bid == 410u || bid == 411u || bid == 568u || bid == 571u || bid == 574u || bid == 575u || bid == 604u)
             hit = argc <= 3u && ibex_try_call_builtin_extra(vm, cage, bid, w, argc, &r);
     }
     if (!hit && bid == 411u && args == &top[-2].v) {
@@ -1328,7 +1328,7 @@ LN_LEAF_STORE uint32_t lq_instanceof(uint32_t a, uint32_t b) {
     else return SV_EMPTY;
     for (uint32_t hops = 0; hops < 8u; hops++) {
         if (at == want) return SV_TRUE;
-        if (at == 0) return SV_FALSE;
+        if (at == 0) return UNLIKELY((uint8_t)LH(a) == CELL_CLOSURE) ? SV_EMPTY : SV_FALSE; /* `ibex_rt_instanceof_fast` knows async functions. */
         if (UNLIKELY((uint8_t)LH(at) != CELL_OBJECT)) return SV_EMPTY;
         at = LF(at + OFF_OBJ_PROTO);
     }

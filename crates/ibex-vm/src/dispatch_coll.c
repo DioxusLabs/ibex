@@ -984,7 +984,7 @@ IBEX_NATIVE_ROUTER {
     if (bid == BID_CALL_SUPER) return inline_try_call_super_get_proto(cage, args, argc, out_val);
     if (bid == BID_REFLECT_GET) return inline_try_reflect_get_fast(vm, cage, args, argc, out_val);
     if (bid == BID_ITER_REST && argc >= 2u) return ibex_try_iter_rest_fast(vm, cage, args[0], args[1], out_val);
-    if (bid == BID_ARRAY_APPEND_ITERABLE || bid == BID_COPY_DATA_PROPERTIES || bid == BID_OBJECT_ASSIGN || bid == BID_CALL_SUPER || bid == BID_CALL_SUPER_SPREAD) return ibex_try_call_builtin_extra2(vm, cage, bid, args, argc, out_val);
+    if (bid == BID_ARRAY_APPEND_ITERABLE || bid == BID_FOR_IN_TARGET || bid == BID_COPY_DATA_PROPERTIES || bid == BID_OBJECT_ASSIGN || bid == BID_CALL_SUPER || bid == BID_CALL_SUPER_SPREAD) return ibex_try_call_builtin_extra2(vm, cage, bid, args, argc, out_val);
     return 0;
 }
 
@@ -1386,7 +1386,7 @@ int ibex_try_call_cap_fast_desc(
             uint32_t tm;
             memcpy(&tm, ta, 4);
             if (__builtin_expect((tm & 0xffu) != CELL_TYPED_ARRAY
-                || (tm & FLAG_TA_AUTO_LEN) != 0u
+                || (tm & FLAG_TA_SLOW_LEN) != 0u
                 || (tm >> 16) != 0u, 0)) return 0;
             uint32_t ab_off;
             memcpy(&ab_off, ta + 8, 4);

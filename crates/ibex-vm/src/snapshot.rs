@@ -255,6 +255,7 @@ fn scan_live_cells_for_snapshot(
     vm: &Vm,
     allowed_prelude_caps: &[CapSlot],
     weak_collections: &mut Vec<HeapPtr32>,
+    strings: &mut Vec<(HeapPtr32, usize)>,
 ) -> Result<Vec<HeapPtr32>, VmError> {
     if !allowed_prelude_caps.is_empty() {
         let mut seen_slots = HashSet::with_capacity(allowed_prelude_caps.len());
@@ -369,7 +370,6 @@ fn scan_live_cells_for_snapshot(
             CellKind::BoxedDouble
             | CellKind::DoubleArray
             | CellKind::Array
-            | CellKind::StringInline
             | CellKind::StringExternal
             | CellKind::StringSlice
             | CellKind::TypedArray
@@ -381,6 +381,12 @@ fn scan_live_cells_for_snapshot(
                     err = Some(VmError::Verify(
                         "cannot save IBS0 snapshot containing live host-hooked Proxy".into(),
                     ));
+                }
+            }
+            CellKind::StringInline => {
+                let bytes = unsafe { (*(p as *const StringInlineCell)).byte_len as usize };
+                if !bytes.is_multiple_of(8) {
+                    strings.push((ptr, bytes));
                 }
             }
             CellKind::WeakMap | CellKind::WeakSet => weak_collections.push(ptr),
@@ -501,7 +507,8 @@ pub fn save_snapshot_with_prelude_caps(
     #[cfg(feature = "jit")]
     crate::array::shared::prepare_snapshot(vm)?;
     let mut weak_collections = Vec::new();
-    let regexp_ptrs = scan_live_cells_for_snapshot(vm, prelude_caps, &mut weak_collections)?;
+    let mut strings = Vec::new();
+    let regexp_ptrs = scan_live_cells_for_snapshot(vm, prelude_caps, &mut weak_collections, &mut strings)?;
 
     let mut w = Writer::new();
     w.0.extend_from_slice(SNAPSHOT_MAGIC);
@@ -617,15 +624,23 @@ pub fn save_snapshot_with_prelude_caps(
     // @ref LLP 0007.016#22-epoch-stamped-object-key-hashing-for-mapsetweakmap-collection_hashrs-collectionsrs-dispatch_fast_extrac-jsonrs — IBS0 stores weak entries without a process-local hash index.
     // A major collection can leave the index attached if all keys survived.
     // Clear its pointer and epoch in the copy only, before checksumming.
-    for ptr in weak_collections {
-        let cell = if ptr.raw() < TEMPLATE_END {
+    let place = |ptr: HeapPtr32| {
+        if ptr.raw() < TEMPLATE_END {
             template_base + ptr.raw() as usize
         } else {
             old_base + (ptr.raw() - old_start) as usize
-        };
+        }
+    };
+    for ptr in weak_collections {
+        let cell = place(ptr);
         let index = cell + core::mem::offset_of!(CollectionCell, hash_table);
         let epoch = cell + core::mem::offset_of!(CollectionCell, pad);
         w.0[index..epoch + size_of::<u32>()].fill(0);
+    }
+    // The bytes between the text of a string and the next cell are what an earlier cell left there.
+    for (ptr, bytes) in strings {
+        let end = place(ptr) + size_of::<StringInlineCell>() + bytes;
+        w.0[end..end + bytes.next_multiple_of(8) - bytes].fill(0);
     }
 
     let exts = vm.heap.externals_ref();

@@ -458,7 +458,7 @@ pub open spec fn is_allowed_call_builtin_spec(bid: u16, argc: u8) -> bool {
     || (bid == 410u16 && argc == 3u8)
     || (bid == 411u16 && argc == 2u8)
     || (bid == 412u16 && argc >= 2u8)
-    || (bid == 413u16 && argc == 3u8)
+    || (bid == 413u16 && (argc == 3u8 || argc == 4u8))
     || (bid == 414u16 && argc == 0u8)
     || (bid == 415u16 && argc == 2u8)
     || (bid == 462u16 && argc == 0u8)
@@ -479,6 +479,8 @@ pub open spec fn is_allowed_call_builtin_spec(bid: u16, argc: u8) -> bool {
     || (bid == 601u16 && argc == 3u8)
     || (bid == 602u16 && argc == 2u8)
     || (bid == 603u16 && (argc == 2u8 || argc == 3u8))
+    || (bid == 604u16 && argc == 1u8)
+    || (bid == 605u16 && argc == 3u8)
 }
 
 } // verus!
@@ -503,7 +505,7 @@ pub open spec fn is_allowed_call_builtin_spec(bid: u16, argc: u8) -> bool {
         ok ==> bid != 566u16,  // WebApi
         ok ==> bid != 573u16,  // AsyncFromSyncFulfill
         ok ==> bid != 600u16,  // HostLeaf
-        ok ==> bid <= 603u16,
+        ok ==> bid <= 605u16,
 ))]
 #[inline(always)]
 pub const fn is_allowed_call_builtin(bid: u16, argc: u8) -> bool {
@@ -527,7 +529,7 @@ pub const fn is_allowed_call_builtin(bid: u16, argc: u8) -> bool {
         410 => argc == 3,              // RegExpLitTest
         411 => argc == 2,              // ArrayAppendIterable
         412 => argc >= 2,              // CallSuper
-        413 => argc == 3,              // CallSuperSpread
+        413 => argc == 3 || argc == 4, // CallSuperSpread
         414 => argc == 0,              // CallArgc
         415 => argc == 2,              // CallSuperForward
         462 => argc == 0,              // GetNewTarget
@@ -548,6 +550,8 @@ pub const fn is_allowed_call_builtin(bid: u16, argc: u8) -> bool {
         601 => argc == 3, // AsyncGenRequest
         602 => argc == 2, // AsyncGenAwait
         603 => argc == 2 || argc == 3, // AsyncGenSettle
+        604 => argc == 1, // ForInTarget
+        605 => argc == 3, // AsyncFromSyncStep
         _ => false,
     }
 }

@@ -181,7 +181,7 @@ fn plan(h: &HirFunction, header: BlockId, dom: &[Option<usize>], extend: bool) -
                 // speculative reads, only a GC-free loop may retain
                 // a raw base. A fuel refill cannot collect or detach.
                 // Use a positive list as well as the effect model.
-                // For example, a general typeof can allocate a string.
+                // For example, a conversion to a string can allocate.
                 HirOp::ConstTagged(_)
                 | HirOp::ConstF64(_)
                 | HirOp::ConstI32(_)

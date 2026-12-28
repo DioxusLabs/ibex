@@ -579,3 +579,24 @@ fn join_charges_long_pieces_alike_under_stress() {
     };
     assert_eq!(run(false), run(true));
 }
+
+#[test]
+fn proxy_index_reads_cost_the_same_fuel_under_gc_stress() {
+    let source = r#"
+        let hits = 0, sum = 0;
+        const list = new Proxy([4, 5, 6], { get(target, key) { ++hits; return target[key]; } });
+        for (let i = 0; i < list.length; i++) sum += list[i];
+        globalThis.__out = sum + " " + hits;
+    "#;
+    let run = |stress: bool| {
+        let mut vm = Vm::new(VmConfig::default()).unwrap();
+        vm.heap.gc_stress = stress;
+        vm.state.gc_stress = u32::from(stress);
+        vm.run_module(compile_source(source, &CompileOptions::default()).unwrap()).unwrap();
+        let out = vm.get_global("__out");
+        (vm.format_value(out), vm.fuel_spent())
+    };
+    let plain = run(false);
+    assert_eq!(plain.0, "15 7");
+    assert_eq!(run(true), plain);
+}

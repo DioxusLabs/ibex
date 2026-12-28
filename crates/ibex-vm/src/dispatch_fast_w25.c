@@ -1137,7 +1137,7 @@ uint64_t ibex_jit_get_length(VmState *vm, uint64_t ov) {
                     }
                 }
             }
-        } else if (kind == CELL_TYPED_ARRAY && (meta & FLAG_TA_AUTO_LEN) == 0u) {
+        } else if (kind == CELL_TYPED_ARRAY && (meta & FLAG_TA_SLOW_LEN) == 0u) {
             uint32_t ab_off, ta_props;
             memcpy(&ab_off, obj + 8, 4); memcpy(&ta_props, obj + 32, 4);
             if (ab_off != 0u && ta_props == 0u) {
@@ -1218,6 +1218,7 @@ uint64_t ibex_jit_call_builtin(VmState *vm, uint32_t bid, const uint64_t *args, 
     } else if (bid == BID_FOR_IN_KEYS || bid == BID_TAG_ARGUMENTS_OBJ || bid == BID_REGEXP_LIT_TEST
         || bid == BID_REGEXP_CTOR || bid == BID_CREATE_DATA_PROPERTY || bid == BID_REFLECT_GET
         || bid == BID_COPY_DATA_PROPERTIES || bid == BID_OBJECT_ASSIGN || bid == BID_ITER_REST
+        || bid == BID_FOR_IN_TARGET
         || bid == BID_CALL_SUPER || bid == BID_CALL_SUPER_SPREAD) {
         if (__builtin_expect(ibex_try_call_builtin_extra(vm, cage, bid, args, argc, &br), 1)) return br;
     }
@@ -1409,7 +1410,7 @@ int ibex_pic_get_obj_non_obj_ool(
         if (props == 0u && proto == vm->weakmap_proto) synth = SYNTH_SHAPE_WEAKMAP;
     } else if (kind == CELL_WEAKSET) {
         if (rd_u32(obj + 16) == 0u) synth = WEAKSET_KEY(rd_u32(obj + 8));
-    } else if (kind == CELL_TYPED_ARRAY && (meta & FLAG_TA_AUTO_LEN) == 0u) {
+    } else if (kind == CELL_TYPED_ARRAY && (meta & FLAG_TA_SLOW_LEN) == 0u) {
         uint32_t ab_off, props;
         memcpy(&ab_off, obj + 8, 4);
         memcpy(&props, obj + 32, 4);

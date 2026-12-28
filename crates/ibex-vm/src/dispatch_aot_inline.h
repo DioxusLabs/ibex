@@ -166,6 +166,7 @@ IBEX_ALWAYS_INLINE int aot_instanceof_direct(
             return 1;
         }
         if (!cur) {
+            if (lk == CELL_CLOSURE) return 0; /* `ibex_rt_instanceof_fast` knows async functions. */
             *out = 0;
             return 1;
         }

@@ -1,6 +1,7 @@
 # for-in deletion check calls a proxy has trap and can skip enumerable keys
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** The loop asks a proxy for the property descriptor, not for the `has` trap. `for_in_over_a_proxy_uses_the_specified_traps` compares the traps with Node.
 **Systems:** ibex-compile, ibex-vm
 **Author:** Codex
 **Date:** 2026-12-19

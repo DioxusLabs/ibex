@@ -1,6 +1,7 @@
 # Typed array length ignores subclass getters and removed prototypes
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Setting a prototype whose `length` isn't the native getter marks the view, and the direct reads of the length skip marked views. Defining such a getter on the prototype after the view was made still isn't noticed. Covered by `typed_array_length_uses_the_getter_its_prototype_provides`.
 **Systems:** ibex-vm
 **Author:** Charlie Cheever
 **Date:** 2026-12-23

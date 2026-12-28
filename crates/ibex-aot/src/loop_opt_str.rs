@@ -509,7 +509,7 @@ pub fn emit_string_byte_loop(
         }
         StringByteKind::CopyToTypedArray { dst_arr } => {
             let _ = writeln!(out, "                        uint8_t *_ao = cage + (uint32_t)r{dst_arr}; uint32_t _am, _al; memcpy(&_am, _ao, 4); memcpy(&_al, _ao + 4, 4);");
-            let _ = writeln!(out, "                        if (__builtin_expect((_am & 0xffu) == CELL_TYPED_ARRAY && (_am & (FLAG_FROZEN | FLAG_TA_AUTO_LEN)) == 0u, 1)) {{");
+            let _ = writeln!(out, "                        if (__builtin_expect((_am & 0xffu) == CELL_TYPED_ARRAY && (_am & (FLAG_FROZEN | FLAG_TA_SLOW_LEN)) == 0u, 1)) {{");
             let _ = writeln!(out, "                            uint32_t _abo, _av; uint8_t *_dp; memcpy(&_abo, _ao + 8, 4); uint16_t _tk = (uint16_t)(_am >> 16);");
             let _ = writeln!(out, "                            if (__builtin_expect(_abo != 0u && _tk <= 1u && ept_resolve_typed_array_rw(vm, _ao, &_dp, &_av), 1)) {{");
             let _ = writeln!(out, "                                const uint8_t *_ab = cage + _abo; uint32_t _abm; memcpy(&_abm, _ab, 4);");

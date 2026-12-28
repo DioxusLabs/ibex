@@ -1,6 +1,7 @@
 # Deeply nested data overflows the native stack
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** `flat`, `join`, the RegExp parser and nested lookarounds check the native stack and throw. Covered by `deeply_nested_data_throws_before_the_stack_ends`.
 **Systems:** VM
 **Author:** Claude
 **Date:** 2026-12-25

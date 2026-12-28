@@ -203,6 +203,9 @@ _Static_assert(sizeof(IbexRelativeProof) == 24 * sizeof(uint32_t), "VmState rela
 #define FLAG_AB_SHARED      (1u << 15)
 #define FLAG_TA_CUSTOM_PROTO (1u << 13)
 #define FLAG_TA_AUTO_LEN    (1u << 15)
+#define FLAG_TA_OTHER_LEN   (1u << 12)
+/* The length in the cell is not what `view.length` gives. */
+#define FLAG_TA_SLOW_LEN    (FLAG_TA_AUTO_LEN | FLAG_TA_OTHER_LEN)
 #define FLAG_TWO_BYTE       (1u << 10)
 #define FLAG_IMMUTABLE_PROTO (1u << 10)
 #define FLAG_COW            (1u << 13)
@@ -484,6 +487,7 @@ _Static_assert(sizeof(IbexRelativeProof) == 24 * sizeof(uint32_t), "VmState rela
 #define BID_REGEXP_LIT_TEST         410u
 #define BID_ARRAY_APPEND_ITERABLE   411u
 #define BID_CALL_SUPER              412u
+#define BID_FOR_IN_TARGET           604u
 #define BID_CALL_SUPER_SPREAD       413u
 #define BID_CALL_SUPER_FORWARD      415u
 #define BID_DATAVIEW_GET_INT8       424u

@@ -774,6 +774,7 @@ fn dispatch_cell_layout_h_offsets_and_builtin_ids_match_rust() {
         ("BID_REGEXP_LIT_TEST", BuiltinId::RegExpLitTest as u32),
         ("BID_ARRAY_APPEND_ITERABLE", BuiltinId::ArrayAppendIterable as u32),
         ("BID_CALL_SUPER", BuiltinId::CallSuper as u32),
+        ("BID_FOR_IN_TARGET", BuiltinId::ForInTarget as u32),
         ("BID_CALL_SUPER_SPREAD", BuiltinId::CallSuperSpread as u32),
         ("BID_CALL_SUPER_FORWARD", BuiltinId::CallSuperForward as u32),
         ("BID_DATAVIEW_GET_INT8", BuiltinId::DataViewGetInt8 as u32),

@@ -1317,14 +1317,15 @@ fn keys(vm: &Vm, module: u32, id: u32, code: &[DecodedInst], entry: Entry) -> Op
                 TEXT_VISITOR.set(true);
             }
             // @ref LLP 0032.003#2.3 — the compiler boxes the RHS once.
-            // ToObject preserves an object. Leave primitive boxing to the VM.
+            // An ordinary object with the initial prototype is its own loop target. Leave
+            // primitive boxing, and the wrapper for a proxy on the chain, to the VM.
             CallBuiltin { dst, bid, base, argc: 1 }
-                if i + 3 == loop_start && bid == BuiltinId::ObjectAssign as u16
+                if i + 3 == loop_start && bid == BuiltinId::ForInTarget as u16
                     && matches!(code[loop_start - 1].op, CallBuiltin { base, .. } if base == dst) =>
             {
                 a.mov_rm64(SCR0, REGS, offset(base));
-                check_tag(&mut a, VAL_PTAG_OBJECT);
-                a.jcc(Cc::Ne, miss);
+                forward::untag_ordinary(&mut a, miss);
+                a.mov_rm64(SCR0, REGS, offset(base));
                 a.mov_mr64(REGS, offset(dst), SCR0);
             }
             // Only the matched enumeration and length are eligible. No

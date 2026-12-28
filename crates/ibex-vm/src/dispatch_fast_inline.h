@@ -586,6 +586,18 @@ IBEX_ALWAYS_INLINE int inline_short_ascii_concat(
 
 int ibex_sample_array_store(VmState *vm, uint8_t *cage, uint8_t *obj, uint32_t st, uint32_t idx, uint64_t vv);
 
+#define FUNC_FLAG_ASYNC_OR_GENERATOR ((1u << 2) | (1u << 3))
+
+/* Async functions and generators also have `Function.prototype` in their `proto` field, but
+ * inherit from other prototypes. The flags of a function in another module are not known here. */
+static inline int inherits_function_proto(const VmState *vm, const uint8_t *fn) {
+    if (*fn != CELL_CLOSURE) return 1;
+    uint32_t id = rd_u32(fn + OFF_HDR_EXTRA);
+    return rd_u32(fn + OFF_CL_MOD_ID) == vm->cur_module_id && id < vm->num_funcs
+        && vm->funcs[id].code != NULL
+        && (vm->funcs[id].flags & FUNC_FLAG_ASYNC_OR_GENERATOR) == 0u;
+}
+
 /* Shared fast path for ArrayCell PutByVal on SmallValueArray storage (ek == 1 or ek == 2, idx < len).
  * Caller already checked: (meta & (FLAG_FROZEN | FLAG_ARRAY_HAS_INDEX_PROPS)) == 0u and st_off != 0u.
  * For ek == 2 (HoleyValues), overwriting an existing non-hole slot is always safe; filling a hole
@@ -1331,7 +1343,7 @@ IBEX_ALWAYS_INLINE uint32_t inline_typeof_matches(const VmState *vm, const uint8
 #define IBEX_INLINE_TA_PUT_SHARED(vm, obj, tk, idx, vv) 0
 #endif
 IBEX_ALWAYS_INLINE int inline_ta_get(const VmState *vm, const uint8_t *cage, const uint8_t *obj, uint32_t meta, uint32_t idx, uint64_t *out_val) {
-    if (__builtin_expect((meta & FLAG_TA_AUTO_LEN) != 0u, 0)) return 0;
+    if (__builtin_expect((meta & FLAG_TA_SLOW_LEN) != 0u, 0)) return 0;
     uint32_t ab_off, byte_off, ta_h;
     memcpy(&ab_off, obj + 8, 4);
     memcpy(&byte_off, obj + 12, 4);
@@ -1378,7 +1390,7 @@ IBEX_ALWAYS_INLINE int inline_ta_get(const VmState *vm, const uint8_t *cage, con
 }
 
 IBEX_ALWAYS_INLINE int inline_ta_put(const VmState *vm, const uint8_t *cage, uint8_t *obj, uint32_t meta, uint32_t idx, uint64_t vv) {
-    if (__builtin_expect((meta & (FLAG_FROZEN | FLAG_TA_AUTO_LEN)) != 0u || vv >= FIRST_TAG_BITS, 0)) return 0;
+    if (__builtin_expect((meta & (FLAG_FROZEN | FLAG_TA_SLOW_LEN)) != 0u || vv >= FIRST_TAG_BITS, 0)) return 0;
     uint32_t ab_off, byte_off, ta_h;
     memcpy(&ab_off, obj + 8, 4);
     memcpy(&byte_off, obj + 12, 4);

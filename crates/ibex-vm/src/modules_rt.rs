@@ -858,6 +858,7 @@ fn call_super_impl(
     base: Value,
     this_val: Value,
     call_args: &[Value],
+    new_target: Option<Value>,
 ) -> Result<Value, Value> {
     if !crate::es2024_ops::is_constructor(vm, base) {
         return Err(vm.make_type_error("Super constructor is not a constructor"));
@@ -865,7 +866,7 @@ fn call_super_impl(
     // @ref LLP 0019.003#63-script-contexts — super() on a proxy must
     // invoke its construct trap with the derived constructor as new.target.
     if crate::proxy::is_proxy(vm, base) {
-        let nt = crate::es2024_ops::resolve_new_target(vm);
+        let nt = new_target.unwrap_or_else(|| crate::es2024_ops::resolve_new_target(vm));
         let target = if nt.is_undefined() { base } else { nt };
         return crate::proxy::proxy_construct(vm, base.as_ptr().unwrap(), call_args, target);
     }
@@ -893,7 +894,7 @@ fn call_super_impl(
     let r_init = vm.push_root(call_args.first().copied().unwrap_or(Value::UNDEFINED));
     let call_args = if entries.is_some() { &[] } else { call_args };
     let caller_nt = {
-        let nt = crate::es2024_ops::resolve_new_target(vm);
+        let nt = new_target.unwrap_or_else(|| crate::es2024_ops::resolve_new_target(vm));
         (!nt.is_undefined()).then_some(nt)
     };
     // @ref LLP 0019.003#61-native-addons — external constructors use
@@ -970,10 +971,11 @@ pub(crate) fn builtin_call_super(vm: &mut Vm, args: &[Value]) -> Result<Value, V
         return Ok(p);
     }
     let call_args = if args.len() > 2 { &args[2..] } else { &[] };
-    call_super_impl(vm, base, this_val, call_args)
+    call_super_impl(vm, base, this_val, call_args, None)
 }
 
-/// Builtin 413 (`CallSuperSpread(base, this_val, args_arr)`): invoke base class constructor with array args.
+/// Builtin 413 (`CallSuperSpread(base, this_val, args_arr[, new_target])`): invoke base class constructor with
+/// array args. An arrow function passes the `new.target` of its constructor.
 pub(crate) fn builtin_call_super_spread(vm: &mut Vm, args: &[Value]) -> Result<Value, Value> {
     let base = args.first().copied().unwrap_or(Value::UNDEFINED);
     let this_val = args.get(1).copied().unwrap_or(Value::UNDEFINED);
@@ -982,6 +984,7 @@ pub(crate) fn builtin_call_super_spread(vm: &mut Vm, args: &[Value]) -> Result<V
     let h_base = scope.root(base);
     let h_this = scope.root(this_val);
     let h_arr = scope.root(arr);
+    let h_target = args.get(3).map(|&target| scope.root(target));
     let mut elems = Vec::new();
     if let Some(arr_ptr) = scope.get(h_arr).as_ptr().filter(|_| scope.get(h_arr).is_object()) {
         let hdr = unsafe { *(scope.vm_ref().heap.ptr_to_raw(arr_ptr) as *const CellHeader) };
@@ -997,7 +1000,8 @@ pub(crate) fn builtin_call_super_spread(vm: &mut Vm, args: &[Value]) -> Result<V
     }
     let b = scope.get(h_base);
     let t = scope.get(h_this);
-    call_super_impl(scope.vm(), b, t, &elems)
+    let new_target = h_target.map(|h| scope.get(h));
+    call_super_impl(scope.vm(), b, t, &elems, new_target)
 }
 
 /// Builtin 414 (`CallArgc()`): return the true argument count passed to the current JS call frame.
@@ -1029,7 +1033,7 @@ pub(crate) fn builtin_call_super_forward(vm: &mut Vm, args: &[Value]) -> Result<
             }
         }
     }
-    call_super_impl(vm, base, this_val, &fwd)
+    call_super_impl(vm, base, this_val, &fwd, None)
 }
 
 /// Builtin 404 throws a genuine `TypeError` without `globalThis.TypeError`.

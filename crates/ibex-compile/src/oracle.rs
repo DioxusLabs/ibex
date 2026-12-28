@@ -1014,7 +1014,7 @@ impl<'a> Oracle<'a> {
                         };
                         Some((dst, res))
                     }
-                    CallBuiltin { dst, bid: 14, base, argc: 1 } => {
+                    CallBuiltin { dst, bid: 14 | 604, base, argc: 1 } => {
                         // Object.assign(target) without sources returns ToObject(target).
                         let boxed = match &regs[base as usize] {
                             Value::Null | Value::Undefined => {

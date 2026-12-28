@@ -4,7 +4,7 @@ use super::*;
 mod nested;
 use crate::arch::x86_64_mem::{canonical_bits, typed_array_data};
 use ibex_heap::cell::TypedArrayKind::{Float64, Int32, Uint32};
-use ibex_heap::{CellHeader, CellKind, FLAG_AB_RESIZABLE, FLAG_AB_SHARED, FLAG_TA_AUTO_LEN};
+use ibex_heap::{CellHeader, CellKind, FLAG_AB_RESIZABLE, FLAG_AB_SHARED, FLAG_TA_AUTO_LEN, FLAG_TA_OTHER_LEN};
 
 // @ref LLP 0032.003#2.3 — the next reduction can finish before the
 // next OSR poll. Limit the extension to two adjacent counted loops.
@@ -165,7 +165,7 @@ pub(super) fn fixed_view(a: &mut X64Asm<'_>, k: u8, miss: Label) {
     a.test_rr(SCR1, SCR1);
     a.jcc(Cc::E, miss);
     a.mov_rm32_sib(SCR0, R_CAGE, SCR2, 1, 0);
-    a.test32_ri(SCR0, C_FLAG_FROZEN | FLAG_TA_AUTO_LEN);
+    a.test32_ri(SCR0, C_FLAG_FROZEN | FLAG_TA_AUTO_LEN | FLAG_TA_OTHER_LEN);
     a.jcc(Cc::Ne, miss);
     a.mov_rm32_sib(SCR0, R_CAGE, SCR2, 1, TA_OFF_BUFFER as i32);
     a.test32_rr(SCR0, SCR0);
