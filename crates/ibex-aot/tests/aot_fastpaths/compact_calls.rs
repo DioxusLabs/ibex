@@ -428,6 +428,9 @@ function make(label) {
 }
 const a = make("outer"), b = make("inner");
 print(a(b, a), a(b, b), a(b, make("absent")), b(a, b), a(a, a));
+// The first and the last function of the module.
+try { inner(2); } catch (e) { print(e.stack); }
+try { (function last() { return inner(3); })(); } catch (e) { print(e.stack); }
 "#));
 }
 

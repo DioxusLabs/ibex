@@ -34,6 +34,11 @@ impl LoadedModule {
         (0..self.header.num_functions).filter_map(|id| self.view().function_meta(id))
     }
 
+    /// The code size of each function in index order, up to the first header that cannot be decoded.
+    pub(crate) fn function_code_lens(&self) -> impl Iterator<Item = u32> + '_ {
+        (0..self.header.num_functions).map_while(|id| self.view().function_meta_no_exc(id)).map(|meta| meta.code_len)
+    }
+
     /// True once Stage 2 verification has published `funcs[idx].code`.
     #[inline]
     pub fn is_verified(&self, idx: usize) -> bool {

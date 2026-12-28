@@ -229,6 +229,7 @@ impl Vm {
                 bytes: inner.bytes.clone(),
                 header: inner.header,
                 funcs,
+                fn_ends: Default::default(),
                 ic_arena: crate::modules_rt::ic_arena::IcArena::default(),
                 consts: Arc::clone(&inner.consts),
                 // SAFETY: all-zero `u32`, `ObjTmplEntry`, and `ArrTmplEntry` match `Default`.

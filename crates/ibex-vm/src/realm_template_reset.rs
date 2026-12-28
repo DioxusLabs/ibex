@@ -437,6 +437,7 @@ impl Vm {
                     bytes: tm.bytes.clone(),
                     header: tm.header,
                     funcs,
+                    fn_ends: Default::default(),
                     ic_arena,
                     consts: Arc::clone(&tm.consts),
                     mod_str_atoms: tm.mod_str_atoms.clone().into_boxed_slice(),

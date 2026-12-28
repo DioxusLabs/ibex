@@ -175,6 +175,8 @@ pub struct LoadedModule {
     pub bytes: ModuleBytes,
     pub header: IbcHeader,
     pub funcs: Box<[FuncExecMeta]>,
+    /// Where each function ends in the module's code. Made for the first stack trace with compact frames.
+    pub(crate) fn_ends: std::sync::OnceLock<Box<[u32]>>,
     pub(crate) ic_arena: IcArena,
     pub consts: Arc<[f64]>,
     /// Encoded per-module atom cache (`0` = uncached, `atom + 1` = cached `AtomId`).
@@ -494,6 +496,7 @@ impl Vm {
                 bytes,
                 header,
                 funcs,
+                fn_ends: Default::default(),
                 ic_arena: IcArena::default(),
                 consts,
                 // SAFETY: all-zero `u32`, `ObjTmplEntry`, and `ArrTmplEntry` match `Default`.
