@@ -280,3 +280,31 @@ print(out.join("|"));
 "##);
     check_parity("compact_settle", &src);
 }
+
+/// @ref LLP 0024#247-numbers-and-elements — stores to holes in any order.
+#[test]
+fn aot_compact_loops_store_to_holes_ubsan() {
+    check_parity("compact_store_holes", &large(r#"
+"use strict";
+function put(a, i, v) { a[i] = v; }
+function fill(a, from, to, step, f) { for (let i = from; i !== to; i += step) a[i] = f(i); return a; }
+const show = a => { let s = "", gaps = 0; for (let i = 0; i < a.length; i++) if (i in a) s += i % 37 === 0 || a.length < 40 ? i + ":" + String(a[i]) + " " : ""; else gaps++;
+    return a.length + "/" + gaps + "/" + Object.keys(a).length + " " + s; };
+const kinds = [i => i, i => i + 0.5, i => "s" + i, i => ({ i }).i, i => i % 3 ? i : undefined, i => [i]];
+for (const n of [1, 2, 5, 64, 255, 256, 257, 300]) for (const f of kinds) {
+    print(show(fill(Array(n), n - 1, -1, -1, f)));
+    print(show(fill(Array(n), 0, n, 1, f)));
+    const some = Array(n); for (let i = n - 1; i >= 0; i -= 3) put(some, i, f(i));
+    print(show(some)); some.length = n >> 1; some.length = n; put(some, n - 1, f(1)); print(show(some));
+    const late = Array(n); put(late, n - 1, f(0)); late.pop(); late.push(f(1)); fill(late, 0, n - 1, 1, f); late.push(f(2)); print(show(late), late.indexOf(f(1)));
+}
+const kept = []; for (let i = 0; i < 400; i++) { const a = Array(20); put(a, 19, { i }); kept.push(a); }
+for (let i = 0; i < 400; i++) { put(kept[i], i % 19, "young" + i); put(kept[i], (i + 7) % 19, [i]); }
+let t = 0; for (const a of kept) for (const v of a) t += v === undefined ? 1 : String(v.i ?? v).length; print(t);
+const shut = [Object.freeze(Array(4)), Object.seal(Array(4)), Object.preventExtensions(fill(Array(4), 3, 1, -1, i => i))];
+for (const a of shut) for (const i of [0, 2, 3, 4]) try { put(a, i, 7); print("stored", i, show(a)); } catch (e) { print(e.name, i); }
+const named = Array(4); named.x = 1; put(named, 3, 1); put(named, 1, 2); print(show(named));
+const own = Array(6); put(own, 5, 1); Object.defineProperty(own, 2, { get() { return 9; }, set(v) { print("set", v); }, configurable: true }); put(own, 2, 5); put(own, 1, 4); print(show(own));
+const heir = Object.setPrototypeOf(Array(4), { set 1(v) { print("heir", v); } }); put(heir, 3, 0); put(heir, 1, 6); print(show(heir));
+"#));
+}
