@@ -147,7 +147,8 @@ fn with_euro_layout(locale: &Locale, currency: CurrencyType) -> Locale {
             parents.step();
         }
         if *parents.get() == europe {
-            result.id.region = None;
+            // Without a region ICU4X takes the one of a `-u-sd-` extension.
+            result.id.region = Some(region!("US"));
         }
     }
     result
@@ -178,7 +179,7 @@ pub(crate) fn decimal_formatter(
     // another locale has the same separators for plain numbers.
     let mut locale = with_euro_layout(locale, currency);
     match (locale.id.language.as_str(), locale.id.region) {
-        ("de", Some(region)) if region.as_str() == "AT" => locale.id.region = None,
+        ("de", Some(region)) if region.as_str() == "AT" => locale.id.region = Some(region!("DE")),
         ("fr", Some(region)) if region.as_str() == "CH" => locale.id.language = language!("de"),
         _ => {}
     }
@@ -272,6 +273,8 @@ mod tests {
             ("en-DE", "EUR", -1234.5, "-€1,234.50"),
             ("en-DE", "GBP", 1234.5, "1.234,50\u{a0}£"),
             ("en-AT", "EUR", 1234.5, "€\u{a0}1.234,50"),
+            ("en-DE-u-sd-deby", "EUR", 1234.5, "€1,234.50"),
+            ("de-AT-u-sd-at9", "EUR", 1234.5, "€\u{a0}1.234,50"),
             ("en-US", "CHF", f64::NAN, "CHFNaN"),
             ("en-US", "CHF", f64::NEG_INFINITY, "-CHF∞"),
             ("en-US", "XCG", 1234.5, "Cg.\u{a0}1,234.50"),
