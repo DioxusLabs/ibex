@@ -1,6 +1,7 @@
 # A half-close after a pipelined upload drops the last request
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Fixed. The last ordinary HTTP/1.1 request on a connection now counts as the last one whether it is a GET or an upload, so its reply is sent after the client half-closes. The cases match Node 26.15. Test: `peer_eof_after_an_upload_keeps_the_last_request`.
 **Systems:** ibex-standalone
 **Author:** Charlie Cheever
 **Date:** 2026-12-25

@@ -473,7 +473,8 @@ pub open spec fn is_allowed_call_builtin_spec(bid: u16, argc: u8) -> bool {
     || (bid == 572u16 && argc >= 1u8 && argc <= 3u8)
     || (bid == 574u16 && argc == 2u8)
     || (bid == 575u16 && argc == 2u8)
-    || ((bid == 586u16 || bid == 587u16 || bid == 590u16 || bid == 592u16 || bid == 594u16 || bid == 595u16) && argc == 1u8)
+    || ((bid == 586u16 || bid == 587u16 || bid == 590u16 || bid == 594u16 || bid == 595u16) && argc == 1u8)
+    || (bid == 592u16 && (argc == 1u8 || argc == 2u8))
     || ((bid == 588u16 || bid == 589u16 || bid == 593u16 || bid == 596u16 || bid == 597u16 || bid == 598u16) && argc == 2u8)
     || (bid == 591u16 && argc == 3u8)
     || (bid == 601u16 && argc == 3u8)
@@ -481,6 +482,8 @@ pub open spec fn is_allowed_call_builtin_spec(bid: u16, argc: u8) -> bool {
     || (bid == 603u16 && (argc == 2u8 || argc == 3u8))
     || (bid == 604u16 && argc == 1u8)
     || (bid == 605u16 && argc == 3u8)
+    || (bid == 606u16 && argc == 2u8)
+    || (bid == 607u16 && argc == 3u8)
 }
 
 } // verus!
@@ -505,7 +508,7 @@ pub open spec fn is_allowed_call_builtin_spec(bid: u16, argc: u8) -> bool {
         ok ==> bid != 566u16,  // WebApi
         ok ==> bid != 573u16,  // AsyncFromSyncFulfill
         ok ==> bid != 600u16,  // HostLeaf
-        ok ==> bid <= 605u16,
+        ok ==> bid <= 607u16,
 ))]
 #[inline(always)]
 pub const fn is_allowed_call_builtin(bid: u16, argc: u8) -> bool {
@@ -544,7 +547,8 @@ pub const fn is_allowed_call_builtin(bid: u16, argc: u8) -> bool {
         572 => argc >= 1 && argc <= 3, // AwaitPromiseThen
         574 => argc == 2,              // CopyDataProperties
         575 => argc == 2,              // IterRest
-        586 | 587 | 590 | 592 | 594 | 595 => argc == 1, // declarations, reads, delete, arguments
+        586 | 587 | 590 | 594 | 595 => argc == 1, // declarations, reads, delete
+        592 => argc == 1 || argc == 2, // SloppyArguments
         588 | 589 | 593 | 596 | 597 | 598 => argc == 2, // script writes and module linkage
         591 => argc == 3, // SloppySet
         601 => argc == 3, // AsyncGenRequest
@@ -552,6 +556,8 @@ pub const fn is_allowed_call_builtin(bid: u16, argc: u8) -> bool {
         603 => argc == 2 || argc == 3, // AsyncGenSettle
         604 => argc == 1, // ForInTarget
         605 => argc == 3, // AsyncFromSyncStep
+        606 => argc == 2, // ParameterGet
+        607 => argc == 3, // ParameterSet
         _ => false,
     }
 }

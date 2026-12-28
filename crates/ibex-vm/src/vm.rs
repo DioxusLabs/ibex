@@ -202,6 +202,7 @@ pub struct Vm {
     pub nested_overdraw_used: u64,
     pub nested_overdraw_cap: u64,
     pub(crate) nested_rust_depth: u32,
+    pub(crate) restarts: crate::fuel_restart::Restarts,
     pub(crate) overdraw_slice_active: bool,
     pub(crate) aot_serial: u32,
     #[cfg(feature = "aot-census")]
@@ -642,6 +643,7 @@ impl Vm {
             nested_overdraw_used: 0,
             nested_overdraw_cap: cfg.nested_overdraw_cap,
             nested_rust_depth: 0,
+            restarts: Default::default(),
             overdraw_slice_active: false,
             aot_serial: crate::aot_typed_rt::next_serial(),
             #[cfg(feature = "aot-census")]

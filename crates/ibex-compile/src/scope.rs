@@ -376,12 +376,15 @@ pub(crate) struct Analysis<'a> {
     pub async_gen_helpers: Option<AsyncGenHelpers>,
     pub numeric: FxHashSet<SymbolId>,
     pub writes: FxHashMap<SymbolId, Vec<Span>>,
+    pub(crate) mapped_arguments: crate::mapped_arguments::MappedArguments,
     pub all_refs: FxHashMap<SymbolId, Vec<Span>>,
     pub tdz: FxHashSet<SymbolId>,
     pub tdz_init_done: FxHashMap<SymbolId, u32>,
     pub(crate) const_literals: FxHashMap<SymbolId, crate::const_prop::ConstPrim<'a>>,
     pub(crate) exported_local_syms: FxHashSet<SymbolId>,
     pub(crate) deferred_fn_decls: FxHashSet<u16>,
+    /// The `var` that the declaration of a function in a block assigns.
+    pub(crate) block_function_vars: FxHashMap<SymbolId, SymbolId>,
     pub facts: Facts<'a>,
     pub inline_leaves: FxHashMap<SymbolId, crate::inline::InlineLeaf<'a>>,
     pub immutable_upvalues: crate::inline::ImmutableUpvalues,
@@ -444,7 +447,12 @@ impl<'a> Analysis<'a> {
             module_url: fallback_url,
             ..ModulePlan::default()
         });
-        let (scoping, nodes) = semantic.into_scoping_and_nodes();
+        let (mut scoping, nodes) = semantic.into_scoping_and_nodes();
+        let block_function_vars = if program.source_type.is_typescript() {
+            FxHashMap::default()
+        } else {
+            crate::annex_b::split_bindings(&mut scoping, &nodes)
+        };
         let root = scoping.root_scope_id();
         let mut functions = vec![Unit::Script(program)];
         let mut function_ids = FxHashMap::default();
@@ -629,7 +637,9 @@ impl<'a> Analysis<'a> {
             const_literals: FxHashMap::default(),
             exported_local_syms: FxHashSet::default(),
             deferred_fn_decls: FxHashSet::default(),
+            block_function_vars,
             facts: Facts::default(),
+            mapped_arguments: Default::default(),
             inline_leaves: FxHashMap::default(),
             immutable_upvalues: crate::inline::ImmutableUpvalues::default(),
             atoms: Vec::new(),
@@ -896,6 +906,9 @@ impl<'a> Analysis<'a> {
             }
             result.writes.insert(symbol, writes);
             result.all_refs.insert(symbol, all_refs);
+        }
+        if !program.source_type.is_typescript() {
+            result.map_arguments(&nodes);
         }
         // The script-root TDZ check also consults the positions of direct references.
         if result.jsx_runtime_mod.is_none() {

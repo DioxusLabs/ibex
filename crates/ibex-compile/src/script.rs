@@ -15,6 +15,9 @@ impl<'a> Lower<'_, '_, 'a> {
         if let Some(symbol) = symbol
             && self.analysis.owners.contains_key(&symbol)
         {
+            if self.store_mapped_parameter(symbol, value)? {
+                return Ok(());
+            }
             if let Some(slot) = self.frame_spill.binding_slot(symbol) {
                 self.store_spilled_binding(symbol, slot, value)?;
                 self.mark_initialized(symbol)?;
@@ -82,6 +85,9 @@ impl<'a> Lower<'_, '_, 'a> {
                 return Ok(());
             }
             if self.analysis.owners.contains_key(&symbol) {
+                if self.store_mapped_parameter(symbol, value)? {
+                    return Ok(());
+                }
                 if let Some(slot) = self.frame_spill.binding_slot(symbol) {
                     return self.store_spilled_binding(symbol, slot, value);
                 }

@@ -373,7 +373,9 @@ impl<'a> Lower<'_, '_, 'a> {
                     if let Some(default) = &param.initializer {
                         self.default_value(input, default)?;
                     }
-                    self.bind_pattern(&param.pattern, input)?;
+                    if !self.bind_mapped_parameter(param, input)? {
+                        self.bind_pattern(&param.pattern, input)?;
+                    }
                     self.release(mark);
                 }
                 if let Some(rest) = &params.rest {

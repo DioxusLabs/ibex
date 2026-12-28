@@ -137,6 +137,7 @@ impl Vm {
         self.state.invalidate_weak_offsets();
         self.next_unlimited_slice();
         self.nested_rust_depth += 1;
+        self.restarts.calls += 1;
         let prev_allow_pause = core::mem::replace(&mut self.allow_pause_active, false);
         let status = if let Some(aot) = aot {
             // SAFETY: this verified entry owns the active, rooted frame.

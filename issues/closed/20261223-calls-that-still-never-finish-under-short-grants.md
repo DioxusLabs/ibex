@@ -1,6 +1,7 @@
 # Calls that still never finish under short grants
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** These calls hand back the fuel of a failed attempt and wait until twice as much has gathered, so they finish at any grant and cost the same (LLP 0031.017, Restarted calls). An attempt that called guest code, such as a getter of an array-like argument to `concat`, keeps its charge and repeats the getter, but also finishes. Covered by `calls_that_cost_more_than_a_grant_finish`.
 **Systems:** VM, AOT, Fuel
 **Author:** Claude Code
 **Date:** 2026-12-23

@@ -1127,6 +1127,7 @@ pub fn delete_prop_by_atom(vm: &mut Vm, receiver: Value, atom: u32) -> bool {
     if !receiver.is_object() {
         return true;
     }
+    let receiver = crate::es2024_ops::arguments::before_delete(vm, receiver, atom);
     let ptr = receiver.as_ptr().unwrap();
     let raw = vm.heap.ptr_to_raw(ptr);
     let hdr = unsafe { *(raw as *const CellHeader) };

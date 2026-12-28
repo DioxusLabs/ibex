@@ -542,6 +542,8 @@ pub enum BuiltinId {
     AsyncGenSettle = 603,
     ForInTarget = 604,
     AsyncFromSyncStep = 605,
+    ParameterGet = 606,
+    ParameterSet = 607,
 }
 
 impl BuiltinId {
@@ -1061,6 +1063,8 @@ impl BuiltinId {
             603 => Self::AsyncGenSettle,
             604 => Self::ForInTarget,
             605 => Self::AsyncFromSyncStep,
+            606 => Self::ParameterGet,
+            607 => Self::ParameterSet,
             _ => Self::Noop,
         }
     }

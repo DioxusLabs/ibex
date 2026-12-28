@@ -854,6 +854,8 @@ fn call_builtin_inner(
         | BuiltinId::StringValueOf
         | BuiltinId::ThrowTypeErrorAccessor
         | BuiltinId::SloppyArguments
+        | BuiltinId::ParameterGet
+        | BuiltinId::ParameterSet
         | BuiltinId::TagArgumentsObj
         | BuiltinId::SetGeneratorProto => {
             crate::es2024_ops::dispatch_es2024(vm, id, this_val, args)

@@ -735,6 +735,15 @@ for (let i = 0; i < 20000; i++) {
     total += i & 3;
   }
 }
+// Built-ins read these two without a call when there is no profiler.
+let value = 1;
+const list = [4];
+const exported = { get cell() { return value; }, get item() { return list[0]; } };
+value++;
+for (let i = 0; i < 10; i++) {
+  const pair = Object.values(exported);
+  total += pair[0] + pair[1];
+}
 globalThis.out = total;
 "#;
     let ibc = compile_named("getter_fuel.js", src);
@@ -1360,10 +1369,10 @@ fn pass4_profiler_caps_bound_nodes_intervals_and_conserve_fuel() {
 
     let mut cpu_buf = Vec::new();
     cap_prof.write_cpuprofile(&mut cpu_buf).unwrap();
-    assert!(cap_prof.interval_count() <= 5, "interval_count exceeded cap: {}", cap_prof.interval_count());
+    let nodes = cap_prof.node_count();
+    assert!(cap_prof.interval_count() <= 5 + nodes, "interval_count exceeded cap: {}", cap_prof.interval_count());
     let cpu_json = String::from_utf8(cpu_buf).unwrap();
     assert!(cpu_json.starts_with("{\"nodes\":["));
-
     let mut folded_buf = Vec::new();
     cap_prof.write_folded_fuel(&mut folded_buf).unwrap();
     let folded = String::from_utf8(folded_buf).unwrap();
@@ -1371,6 +1380,30 @@ fn pass4_profiler_caps_bound_nodes_intervals_and_conserve_fuel() {
     for line in folded.lines() {
         assert!(!line.contains('\r'));
     }
+}
+
+// A full buffer loses the order of the samples, not their time. It used to add time only to the frame
+// that came last, which could give one built-in half of a long profile.
+#[test]
+fn cpuprofile_keeps_all_wall_time_when_the_buffer_is_full() {
+    let src = r#"
+        const text = JSON.stringify(Array.from({ length: 200 }, (_, i) => i));
+        let n = 0;
+        for (let i = 0; i < 200; i++) n += JSON.stringify(JSON.parse(text)).length;
+    "#;
+    let mut vm = Vm::new(VmConfig::default()).unwrap();
+    Profiler::attach(&mut vm, ProfilerConfig { max_intervals: 5, ..ProfilerConfig::default() });
+    vm.run_module(compile_named("full_buffer.js", src)).unwrap();
+    let mut prof = Profiler::detach(&mut vm).unwrap();
+    let mut buf = Vec::new();
+    prof.write_cpuprofile(&mut buf).unwrap();
+    assert!(prof.dropped_intervals() > 0);
+    let parsed = validate_cpuprofile_schema(&String::from_utf8(buf).unwrap());
+    let written = parsed.as_obj()["endTime"].as_i64() - parsed.as_obj()["startTime"].as_i64();
+    // Each frame can miss a part under a microsecond.
+    let measured = (prof.self_ns_matching(|_| true) / 1000) as i64;
+    let least = measured - prof.node_count() as i64;
+    assert!((least..=measured).contains(&written), "wrote {written} of {measured} us");
 }
 
 #[test]

@@ -577,6 +577,7 @@ impl Vm {
                 nested_overdraw_used,
                 nested_overdraw_cap: _host_preserved_overdraw_cap,
                 nested_rust_depth,
+                restarts,
                 overdraw_slice_active,
                 overdraw_exceeded,
                 restore_unlimited_after_drain,
@@ -813,6 +814,7 @@ impl Vm {
             *pause_pending = false;
             *nested_overdraw_used = 0;
             *nested_rust_depth = 0;
+            *restarts = Default::default();
             *overdraw_slice_active = false;
             *overdraw_exceeded = false;
             *restore_unlimited_after_drain = false;

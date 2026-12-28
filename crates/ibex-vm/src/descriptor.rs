@@ -619,6 +619,10 @@ pub(crate) fn define_property_parsed(
         return if ok { Ok(out) } else { Err(vm.make_type_error("Proxy 'defineProperty' trap returned falsish")) };
     }
 
+    if pd.is_accessor() || pd.has_writable && !pd.writable {
+        let (object, value) = (vm.root_at(saved).as_ptr().unwrap(), pd.has_value.then(|| vm.root_at(val_r)));
+        crate::es2024_ops::arguments::split_off(vm, object, Some(atom), value).inspect_err(|_| vm.pop_roots(saved))?;
+    }
     let obj_live = vm.root_at(saved);
     let ptr = obj_live.as_ptr().unwrap();
     let hdr = unsafe { *(vm.heap.ptr_to_raw(ptr) as *const CellHeader) };

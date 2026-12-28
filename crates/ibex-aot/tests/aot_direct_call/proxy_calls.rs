@@ -96,7 +96,9 @@ fn proxy_over_an_expensive_native_resumes_like_a_direct_call() {
         [run_native(&bin, &[], false), run_native(&bin, &["--step-fuel", "3300"], false)]
     });
     assert_eq!(runs[0], runs[1]);
-    assert!(runs[0][0].2 < runs[0][1].2, "the match must pause and retry: {runs:?}");
+    // @ref LLP 0031.017#restarted-calls — the match pauses and restarts, and is only paid for once.
+    assert_eq!(runs[0][0], runs[0][1]);
+    assert!(runs[0][0].2 > Some(3300), "the match must not fit in the first grant: {runs:?}");
 }
 
 // @ref LLP 0001#8 — each forwarded closure has a charged, resumable entry.

@@ -141,6 +141,7 @@ pub(super) struct Information(Arc<Mutex<Pending>>);
 
 #[derive(Default)]
 struct Pending {
+    discard: bool,
     bytes: Vec<u8>,
     wake: Option<std::task::Waker>,
 }
@@ -193,6 +194,37 @@ pub(super) fn inform(
     Ok(Value::TRUE)
 }
 
+// @ref LLP 0019.003#5-http-server — Hyper needs a reply before it reads the
+// next request. Give it an empty one and drop it with everything after it.
+pub(super) fn discard(id: u64) {
+    let pending = shared_pending_map();
+    let mut map = pending.lock().unwrap();
+    let Some(request) = map.get_mut(&id) else {
+        return;
+    };
+    let (Some(slot), Some(tx)) = (&request.information, request.head_tx.take()) else {
+        return;
+    };
+    slot.0.lock().unwrap().discard = true;
+    let mut done_guard = request.guard.take();
+    if let Some(guard) = &mut done_guard {
+        guard.finished_normally = true;
+    }
+    let _ = tx.send(OutboundResponse {
+        close_delimited: false,
+        trailers: None,
+        exhausted: false,
+        status: StatusCode::OK,
+        reason: None,
+        headers: Vec::new(),
+        body: OutboundBody::Full(Bytes::new()),
+        done_guard,
+    });
+    if request.upload.is_none() {
+        map.remove(&id);
+    }
+}
+
 struct Reply {
     information: Information,
     head: Option<(bool, Fields)>,
@@ -206,6 +238,7 @@ pub(super) struct Writer {
     chunked: Option<Trailers>,
     remaining: u64,
     disabled: bool,
+    discarding: bool,
     replacement: Vec<u8>,
     written: usize,
     original: usize,
@@ -242,6 +275,10 @@ impl Writer {
         let Some(slot) = self.replies.front() else {
             return Poll::Ready(Ok(()));
         };
+        if self.discarding || slot.information.0.lock().unwrap().discard {
+            self.discarding = true;
+            return Poll::Ready(Ok(()));
+        }
         loop {
             if self.sending.is_empty() {
                 let mut pending = slot.information.0.lock().unwrap();
@@ -271,6 +308,9 @@ impl Writer {
             return Pin::new(io).poll_write(cx, buf);
         }
         ready!(self.poll_information(cx, io))?;
+        if self.discarding {
+            return Poll::Ready(Ok(buf.len()));
+        }
         // Hyper generates its own 100 when an expected body is first
         // polled. Node's checkContinue handler owns that decision, even
         // when it consumes the body without sending a 100.

@@ -755,7 +755,10 @@ pub fn set_integrity_level(vm: &mut Vm, val: Value, freeze: bool) -> Result<Valu
     }
     let mut scope = vm.root_scope();
     let h_obj = scope.root(val);
-    let ptr = val.as_ptr().unwrap();
+    if freeze {
+        crate::es2024_ops::arguments::split_off(scope.vm(), val.as_ptr().unwrap(), None, None)?;
+    }
+    let ptr = scope.get_ptr(h_obj);
     let hdr = unsafe { *(scope.vm_ref().heap.ptr_to_raw(ptr) as *const CellHeader) };
 
     if hdr.kind() == Some(CellKind::Proxy) {

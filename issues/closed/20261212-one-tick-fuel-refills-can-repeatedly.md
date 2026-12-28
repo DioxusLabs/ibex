@@ -1,6 +1,7 @@
 # One-tick fuel refills can repeatedly restart String.replace
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** `replace`, global `match` and `split` finish at one tick per grant with the same fuel as an unlimited run. Covered by `calls_that_cost_more_than_a_grant_finish`.
 **Systems:** VM, RegExp, Fuel
 **Author:** Codex
 **Date:** 2026-12-12

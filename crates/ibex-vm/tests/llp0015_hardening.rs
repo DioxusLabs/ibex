@@ -618,14 +618,16 @@ fn llp0015_verus_and_lean_proof_lockstep_parity() {
                 572 => (1..=3).contains(&argc),
                 574 | 575 => argc == 2,
                 // Classic-script environment operations and shared ESM linkage.
-                586 | 587 | 590 | 592 | 594 | 595 => argc == 1,
+                586 | 587 | 590 | 594 | 595 => argc == 1,
+                592 => argc == 1 || argc == 2,
                 588 | 589 | 593 | 596 | 597 | 598 => argc == 2,
                 591 => argc == 3,
                 601 => argc == 3,
                 602 => argc == 2,
                 603 => argc == 2 || argc == 3,
                 604 => argc == 1,
-                605 => argc == 3,
+                605 | 607 => argc == 3,
+                606 => argc == 2,
                 _ => false,
             };
             assert_eq!(
@@ -639,7 +641,7 @@ fn llp0015_verus_and_lean_proof_lockstep_parity() {
             allowed_ids += 1;
         }
     }
-    assert_eq!(allowed_ids, 56);
+    assert_eq!(allowed_ids, 58);
 
     // 4. CapTableCore pure state machine parity (matches formal/verus/cap_table_proofs.rs).
     let mut core = ibex_vm::cap_table_core::CapTableCore::new();

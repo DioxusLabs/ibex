@@ -54,6 +54,7 @@ mod fast_paths_w19;
 #[cfg(test)]
 mod fast_paths_w20;
 pub mod fuel;
+mod fuel_restart;
 pub(crate) mod getter_fast;
 pub mod host;
 mod host_inspect;

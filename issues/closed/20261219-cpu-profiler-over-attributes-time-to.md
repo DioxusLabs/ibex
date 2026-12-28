@@ -1,6 +1,7 @@
 # CPU profiler over-attributes time to built-ins
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Fixed. The profiler keeps 262,144 samples in order. After that it dropped every new sample, but still added time to the last one whenever the same frame ran again, so one frame took over the rest of a long profile. A test program spends 13.6% of a short run in `String.prototype.replace`; a 30 times longer run reported 46.3% and lost 70% of its total time. It now reports 10.6% and all of the time. Later time stays with its frame and is written as one last sample per call-tree node. The looped applications in this ticket ran on an M1 Max and were not measured again. Test: `cpuprofile_keeps_all_wall_time_when_the_buffer_is_full`.
 **Systems:** Inspect, Profiler
 **Author:** Charlie Cheever
 **Date:** 2026-12-19

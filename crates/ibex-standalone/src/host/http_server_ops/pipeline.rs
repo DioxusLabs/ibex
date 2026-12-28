@@ -186,6 +186,8 @@ pub(super) struct Pipeline {
     enabled: bool,
     rejected: bool,
     peer_ended: bool,
+    /// The last request can finish after the peer ends its input.
+    ordinary: bool,
     ordinary_upload: bool,
     prefix: Prefix,
     limits: HeaderLimits,
@@ -412,6 +414,7 @@ impl Pipeline {
             enabled: true,
             rejected: false,
             peer_ended: false,
+            ordinary: true,
             ordinary_upload: false,
             prefix: Prefix::default(),
             limits,
@@ -475,7 +478,8 @@ impl Pipeline {
             req.extensions_mut().insert(capture.clone());
             capture
         });
-        state.ordinary_upload = state.body_left != Some(0) && ordinary(&req);
+        state.ordinary = ordinary(&req);
+        state.ordinary_upload = state.body_left != Some(0) && state.ordinary;
         state.enabled &= eligible(&req);
         state.waiting = state.enabled && !closing(&req);
         // Only Hyper can establish that the suffix starts another head.
@@ -534,7 +538,7 @@ impl Pipeline {
             state.writer.begin(information);
             reply
         } else {
-            let signal = if state.waiting || state.ordinary_upload {
+            let signal = if state.ordinary {
                 let (tx, rx) = oneshot::channel();
                 state.admitted = Some(rx);
                 Some(tx)
@@ -620,7 +624,7 @@ impl Pipeline {
             if !self.connection.upload_complete() {
                 return false;
             }
-        } else if !self.enabled || (!self.holding() && !self.connection.upload_complete()) {
+        } else if !self.ordinary || (!self.holding() && !self.connection.upload_complete()) {
             return false;
         }
         self.connection.release(&self.tx);

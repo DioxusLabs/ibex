@@ -1467,3 +1467,29 @@ fn missing_regexp_byte_charges_the_full_flat_scan() {
         }
     }
 }
+
+/// @ref LLP 0031.017#restarted-calls — a call that costs more than a grant still finishes, at the same price.
+#[test]
+fn calls_that_cost_more_than_a_grant_finish() {
+    let cases = [
+        ("const r = []; for (let i = 0; i < 1500; i++) r.push([i]); globalThis.__out = r.flat().length;", "1500"),
+        ("const a = []; for (let i = 0; i < 1500; i++) a.push(i); globalThis.__out = [].concat(a, a).length;", "3000"),
+        ("globalThis.__out = /(a|ab)(c|bcd)/.test('a'.repeat(900));", "false"),
+        ("const re = /(a|ab)(c|bcd)/, s = 'a'.repeat(900) + 'bcd'; globalThis.__out = re.exec(s).index;", "899"),
+        ("globalThis.__out = 'x'.repeat(900).search(/(a|ab)(c|bcd)/);", "-1"),
+        ("globalThis.__out = 'aab,abc '.repeat(40).split(/a+(b)?/).length;", "161"),
+        ("const [, ...rest] = 'abbc '.repeat(20).matchAll(/b+(c)?/g); globalThis.__out = rest.length;", "19"),
+        ("globalThis.__out = 'aa'.replace(/a/, '') + 'aXa'.split(/X/).length + 'aa'.match(/a/g).length;", "a22"),
+        ("let n = 0; const p = { length: 1100, get 5() { n++; return 1; }, [Symbol.isConcatSpreadable]: true }; const a = [].concat(p); globalThis.__out = a.length + ' ' + (n > 0);", "1100 true"),
+    ];
+    for (i, &(src, expected)) in cases.iter().enumerate() {
+        let full = run_metered(src, false, None);
+        assert_eq!(full.0, expected, "{src}");
+        let getter = i == cases.len() - 1;
+        for grant in &[1, 7, 100, 503] {
+            let stepped = run_metered(src, false, Some(*grant));
+            assert_eq!(stepped.0, full.0, "grant {grant}: {src}");
+            assert!(if getter { stepped.1 >= full.1 } else { stepped.1 == full.1 }, "grant {grant}: {} != {}: {src}", stepped.1, full.1);
+        }
+    }
+}
