@@ -1064,3 +1064,68 @@ fn llp0024_19_integer_output_excludes_read_aliases() {
     assert!(c.contains("loop on unboxed registers"));
     assert!(!c.contains(", FM_OUTPUT, _a"));
 }
+
+/// The copy of a loop keeps the length of an array. A builtin `push` or `pop` at a call that could be inlined, because
+/// the module has a method of that name, changes it too.
+/// @ref LLP 0024#2411-loops-over-plain-numbers — what a loop knows of a list ends with each write that can change it
+#[test]
+fn llp0024_11_own_methods_named_like_builtins_keep_array_lengths() {
+    let src = r#"
+        class List { push(x) { this.last = x; } pop() { return this.last; } }
+        const list = new List();
+        list.push(1);
+        list.pop();
+        function join(items) {
+            const out = [];
+            for (let i = 0; i < items.length; i++) {
+                const item = items[i];
+                if (i > 0) out.push({ text: "," });
+                out.push(item);
+            }
+            return out.map((x) => x.text).join("");
+        }
+        function replace(n) {
+            const out = [0, 0, 0, 0, 0, 0, 0, 0];
+            let sum = 0;
+            for (let i = 0; i < n; i++) {
+                const a = out.pop();
+                out.push(i);
+                out.push({ a });
+                sum += out.length;
+            }
+            return sum + "/" + out.map((x) => typeof x).join("");
+        }
+        function drain(n) {
+            const out = [];
+            let s = "";
+            for (let i = 0; i < n; i++) out.push(i);
+            while (out.length > 1) {
+                const a = [out.pop()];
+                s += a[0];
+                out.push(0);
+                s += out.length;
+                out.pop();
+            }
+            return s;
+        }
+        const items = [{ text: "a" }, { text: "b" }, { text: "c" }];
+        const seen = new Map();
+        // The builtin takes the short way only after a collection has moved it to old space.
+        for (let i = 0; i < 30000; i++) {
+            for (const s of [join(items), replace(5), drain(6)]) seen.set(s, (seen.get(s) ?? 0) + 1);
+        }
+        for (const [s, n] of seen) console.log(s, n);
+    "#;
+    let ibc = compile_js(src);
+    let c = ibex_aot::emit_c_module(&ibc).unwrap();
+    assert!(c.contains("ln_push_in(vm, cage,") && c.contains("LN_LOOK_PUSH("), "no compact copy of the loop");
+    let (want, _) = run_interpreted(&ibc, true, false);
+    assert_eq!(want.lines().next(), Some("a,b,c 30000"));
+    assert_eq!(want.lines().count(), 3, "{want}");
+
+    let dir = TempDir::new("own-push");
+    let bin = compile_aot_ubsan(&ibc, dir.path(), "own_push");
+    for no_lockdown in [false, true] {
+        assert_eq!(run_aot_bin(&bin, false, no_lockdown), want, "no lockdown: {no_lockdown}");
+    }
+}
