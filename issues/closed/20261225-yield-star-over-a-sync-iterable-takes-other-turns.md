@@ -1,6 +1,7 @@
 # `yield*` over a sync iterable takes other turns than in Node
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** `yield*` and `for await` share one implementation of a step of a sync iterator, which awaits once and turns errors into rejections. `yield_star_and_for_await_over_sync_iterables_take_the_specified_turns` compares the turns with Node.
 **Systems:** compiler
 **Author:** Tomasz Sapeta
 **Date:** 2026-12-25

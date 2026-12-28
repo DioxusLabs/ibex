@@ -16,7 +16,7 @@ static uint8_t *writable_bytes(const VmState *vm, const uint8_t *cage, uint64_t 
     const uint8_t *ta = cage + (uint32_t)value;
     uint64_t hdr;
     memcpy(&hdr, ta, 8);
-    if (((uint32_t)hdr & (0xffff00ffu | FLAG_FROZEN | FLAG_TA_AUTO_LEN)) != CELL_TYPED_ARRAY ||
+    if (((uint32_t)hdr & (0xffff00ffu | FLAG_FROZEN | FLAG_TA_SLOW_LEN)) != CELL_TYPED_ARRAY ||
         last >= (hdr >> 32)) return NULL;
     uint32_t length, offset, owner, handle;
     memcpy(&length, ta + OFF_TA_BYTE_LEN, 4);

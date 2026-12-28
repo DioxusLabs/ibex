@@ -18,7 +18,7 @@ static __attribute__((noinline)) int host_leaf_number(
         !dataview_index(argc > write ? args[write] : ETAG_UNDEFINED, &idx)) return 0;
     const uint8_t *ta = cage + (uint32_t)receiver;
     /* Exactly a fixed-length Uint8Array. */
-    if ((rd_u32(ta) & (0xffff00ffu | FLAG_TA_AUTO_LEN)) != CELL_TYPED_ARRAY ||
+    if ((rd_u32(ta) & (0xffff00ffu | FLAG_TA_SLOW_LEN)) != CELL_TYPED_ARRAY ||
         (uint64_t)idx + width > rd_u32(ta + 4)) return 0;
     if (!write) {
         const uint8_t *data;

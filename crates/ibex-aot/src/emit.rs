@@ -1282,7 +1282,7 @@ fn emit_inst(
                 let _ = write!(out, " SAVE_BUDGET(); uint64_t _r = ibex_slow_call_builtin(vm, {bid}u, &fp->regs[{base}u], {argc}u); budget = vm->fuel_budget_left; ");
                 ctx.check_slow(out, inst_idx, pc, live_after);
                 let _ = writeln!(out, " r{dst} = _r; }} }}");
-            } else if matches!(bid, 14 | 170 | 250 | 410 | 411 | 412 | 502 | 568 | 571 | 574 | 575) && argc <= 3 {
+            } else if matches!(bid, 14 | 170 | 250 | 410 | 411 | 412 | 502 | 568 | 571 | 574 | 575 | 604) && argc <= 3 {
                 // @ref LLP 0007.016#2.3 — Object.assign with no sources preserves every object.
                 if bid == 14 && argc == 1 {
                     let _ = writeln!(out, "    if ((r{base} & PTAG_MASK) == PTAG_OBJECT) r{dst} = r{base}; else");

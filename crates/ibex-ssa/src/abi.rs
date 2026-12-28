@@ -302,6 +302,7 @@ pub const fn is_frame_independent_jit_builtin(bid: u16) -> bool {
         | 571 // CreateDataProperty
         | 574 // CopyDataProperties
         | 575 // IterRest
+        | 604 // ForInTarget
     )
 }
 pub const BID_ARRAY_IS_ARRAY: u32 = 31;

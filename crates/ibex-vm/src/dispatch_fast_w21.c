@@ -1197,7 +1197,12 @@ int ibex_rt_instanceof_fast(
     }
     for (int hop = 0; hop < 8; hop++) {
         if (cur == target_proto) { *out_res = 1u; return 1; }
-        if (cur == 0u) { *out_res = 0u; return 1; }
+        if (cur == 0u) {
+            /* `Function.prototype` in the cell can stand for the prototype of async functions or generators. */
+            if (lk == CELL_CLOSURE && rd_u32(lo + OFF_CL_PROTO) == vm->function_proto && !inherits_function_proto(vm, lo)) return 0;
+            *out_res = 0u;
+            return 1;
+        }
         const uint8_t *co = cage + cur;
         uint32_t cm; memcpy(&cm, co, 4);
         if (__builtin_expect((cm & 0xffu) != CELL_OBJECT, 0)) return 0;

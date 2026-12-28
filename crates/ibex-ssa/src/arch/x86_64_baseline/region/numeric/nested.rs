@@ -112,7 +112,7 @@ fn view_offset(a: &mut X64Asm<'_>, obj: u8, miss: Label) {
     a.jcc(Cc::Ne, miss);
     a.mov32_rr(SCR2, SCR0);
     a.mov_rm32_sib(SCR3, R_CAGE, SCR2, 1, 0);
-    a.and32_ri(SCR3, 0xff | FLAG_TA_AUTO_LEN | C_FLAG_FROZEN);
+    a.and32_ri(SCR3, 0xff | FLAG_TA_AUTO_LEN | FLAG_TA_OTHER_LEN | C_FLAG_FROZEN);
     a.cmp32_ri(SCR3, CELL_TYPED_ARRAY as i32);
     a.jcc(Cc::Ne, miss);
     a.mov_rm32_sib(SCR3, R_CAGE, SCR2, 1, TA_OFF_BUFFER as i32);

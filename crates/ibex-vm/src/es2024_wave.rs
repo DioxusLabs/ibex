@@ -142,6 +142,7 @@ pub(crate) fn dispatch_wave(
             }
         }
         BuiltinId::ForInKeys => crate::es2024_wave2::builtin_for_in_keys(vm, arg0),
+        BuiltinId::ForInTarget => crate::proxy::for_in_target(vm, arg0),
         _ => Ok(Value::UNDEFINED),
     }
 }

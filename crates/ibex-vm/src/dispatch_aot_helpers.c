@@ -228,7 +228,7 @@ int ibex_aot_get_length(const VmState *vm, const uint8_t *cage, uint64_t v, uint
     uint64_t hdr;
     memcpy(&hdr, o, 8);
     uint32_t m = (uint32_t)hdr, k = m & 0xffu, w1 = (uint32_t)(hdr >> 32);
-    if (k == CELL_TYPED_ARRAY && (m & FLAG_TA_AUTO_LEN) == 0u) {
+    if (k == CELL_TYPED_ARRAY && (m & FLAG_TA_SLOW_LEN) == 0u) {
         uint32_t ab, tp, ta_h;
         memcpy(&ab, o + 8, 4);
         memcpy(&tp, o + 32, 4);

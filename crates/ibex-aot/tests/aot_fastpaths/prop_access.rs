@@ -75,3 +75,25 @@ fn cached_keyed_export_getters_charge_the_same_fuel_as_cold_reads() {
         }
     "#);
 }
+
+/// @ref LLP 0024#2413-one-way-through-a-call — after an effect a read can run a getter, so a second read has to run it again.
+#[test]
+fn aot_compact_way_runs_a_getter_for_each_read_ubsan() {
+    let src = super::compact_calls::large(
+        r#"
+let calls = 0;
+const out = new Float64Array(32);
+class Pure { constructor(x) { this.x = x; } get y() { return this.x; } }
+class Counted { constructor(x) { this.x = x; } get z() { calls++; return this.x; } }
+function pure(out, n, p, o) { out[n++ & 31] = 0; (o.y - o.y) - 0; for (let i = 4; i >= 0; i--) {} }
+function counted(out, n, p, o) { out[n++ & 31] = 0; (o.z - o.z) - 0; for (let i = 4; i >= 0; i--) {} }
+function go(f) { try { f(); } catch (e) { print(e); } }
+for (let i = 0; i < 30; i++) {
+    go(() => pure(out, 0, { x: 9 }, new Pure(3)));
+    go(() => counted(out, 0, { x: 9 }, new Counted(3)));
+}
+print(calls);
+"#,
+    );
+    super::in_op::check_parity("compact_getter_reads", &src);
+}

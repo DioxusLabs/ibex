@@ -200,7 +200,7 @@ LN_IN uint64_t ln_key(const VmState *vm, uint32_t o) {
         }
         case CELL_TYPED_ARRAY:
             /* A length tells that the buffer is live. */
-            if (h >> 32 != 0 && !(h & (FLAG_TA_AUTO_LEN | FLAG_TA_CUSTOM_PROTO)) && LF(o + OFF_TA_PROPS) == 0 && !(LH(LF(o + OFF_TA_BUFFER)) & FLAG_AB_RESIZABLE)) shape = SYNTH_SHAPE_TYPED_ARRAY;
+            if (h >> 32 != 0 && !(h & (FLAG_TA_SLOW_LEN | FLAG_TA_CUSTOM_PROTO)) && LF(o + OFF_TA_PROPS) == 0 && !(LH(LF(o + OFF_TA_BUFFER)) & FLAG_AB_RESIZABLE)) shape = SYNTH_SHAPE_TYPED_ARRAY;
             break;
         case CELL_ARRAY_BUFFER: if (!(h & FLAG_AB_SHARED) && LF(o + OFF_AB_PROPS) == 0 && LF(o + OFF_AB_PROTO) == vm->array_buffer_proto) shape = SYNTH_SHAPE_ARRAY_BUFFER; break;
         case CELL_MAP: case CELL_SET: {

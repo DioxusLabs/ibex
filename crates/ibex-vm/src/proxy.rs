@@ -110,13 +110,17 @@ pub fn alloc_proxy(vm: &mut Vm, target: Value, handler: Value) -> Result<HeapPtr
 /// Mark a `ProxyCell` with `FLAG_PROXY_HOST` so `[[Get]]` and `[[Set]]` dispatch directly to
 /// `Vm::host_ext.native_proxy_hooks`.
 pub fn mark_proxy_host(vm: &mut Vm, proxy_ptr: HeapPtr32) {
+    mark_proxy(vm, proxy_ptr, ibex_heap::FLAG_PROXY_HOST);
+}
+
+fn mark_proxy(vm: &mut Vm, proxy_ptr: HeapPtr32, flag: u32) {
     unsafe {
         let cell = vm.heap.ptr_to_raw(proxy_ptr) as *mut ProxyCell;
         let hdr = (*cell).header;
         if hdr.kind() == Some(CellKind::Proxy) {
             (*cell).header = CellHeader::new(
                 CellKind::Proxy,
-                hdr.flags() | ibex_heap::FLAG_PROXY_HOST,
+                hdr.flags() | flag,
                 hdr.aux(),
                 hdr.extra,
             );
@@ -177,7 +181,7 @@ pub(super) fn target_is_extensible(vm: &mut Vm, target: Value) -> Result<bool, V
     Ok(is_object_extensible(vm, target.as_ptr().unwrap()))
 }
 
-pub(super) fn target_get_proto(vm: &mut Vm, target: Value) -> Result<Value, Value> {
+pub(crate) fn target_get_proto(vm: &mut Vm, target: Value) -> Result<Value, Value> {
     if is_proxy(vm, target) {
         return proxy_get_proto(vm, target.as_ptr().unwrap());
     }
@@ -379,6 +383,65 @@ pub(crate) fn proxy_own_prop_enumerable(
     Ok(Some(unsafe {
         crate::string::value_to_bool(scope.vm_ref().heap.cage_base(), ev)
     }))
+}
+
+/// Builtin 604 (`ForInTarget(value)`): `ToObject(value)` for a `for…in` loop, which before each
+/// step tests with `In` that the key still exists. A proxy must not see its `has` trap called for
+/// that, so an object with a proxy on its prototype chain gets a wrapper that `proxy_has` knows.
+pub(crate) fn for_in_target(vm: &mut Vm, value: Value) -> Result<Value, Value> {
+    let object = crate::es2024_ops::to_object(vm, value)?;
+    let mut cur = object;
+    while cur.is_object() && !is_proxy(vm, cur) {
+        let proto = prototype_of(vm, cur);
+        if proto.is_null() {
+            return Ok(object);
+        }
+        cur = Value::from_object(proto);
+    }
+    // The host's own hook answers for its proxies.
+    if cur.as_ptr().is_some_and(|ptr| host_proxy_hooks(vm, ptr).is_some()) {
+        return Ok(object);
+    }
+    let wrapper = alloc_proxy(vm, object, object)?;
+    mark_proxy(vm, wrapper, ibex_heap::FLAG_PROXY_FOR_IN);
+    Ok(Value::from_object(wrapper))
+}
+
+/// The object that `for_in_target` has wrapped.
+pub(crate) fn for_in_object(vm: &Vm, ptr: HeapPtr32) -> Option<Value> {
+    // SAFETY: `ptr` is a live cell, and only a proxy is read as one.
+    let cell = unsafe { &*(vm.heap.ptr_to_raw(ptr) as *const ProxyCell) };
+    let wrapper = cell.header.kind() == Some(CellKind::Proxy)
+        && cell.header.flags() & ibex_heap::FLAG_PROXY_FOR_IN != 0;
+    wrapper.then(|| Value::from_object(cell.target))
+}
+
+/// Whether a `for…in` loop still visits `atom`: the first object on the prototype chain that has
+/// the key decides. A proxy tells by its own descriptor, and there the key must be enumerable.
+fn for_in_visits(vm: &mut Vm, object: Value, atom: u32) -> Result<bool, Value> {
+    let mut scope = vm.root_scope();
+    let h_cur = scope.root(object);
+    let key = key_val_from_atom(scope.vm(), atom)?;
+    let h_key = scope.root(key);
+    loop {
+        let cur = scope.get(h_cur);
+        if !cur.is_object() {
+            return Ok(false);
+        }
+        if is_proxy(scope.vm_ref(), cur) {
+            if let Some(enumerable) = proxy_own_prop_enumerable(scope.vm(), cur.as_ptr().unwrap(), atom)? {
+                return Ok(enumerable);
+            }
+        } else {
+            let key = scope.get(h_key);
+            if crate::descriptor::has_own_property(scope.vm(), cur, key) {
+                return Ok(true);
+            }
+        }
+        let cur = scope.get(h_cur);
+        let next = target_get_proto(scope.vm(), cur)?;
+        scope.set(h_cur, next);
+    }
 }
 
 /// ES2024 §10.5.8 `[[Get]](P, Receiver)`
@@ -592,6 +655,9 @@ pub(crate) fn verify_proxy_set_invariants(
 
 /// ES2024 §10.5.7 `[[HasProperty]](P)`
 pub fn proxy_has(vm: &mut Vm, proxy_ptr: HeapPtr32, atom: u32) -> Result<bool, Value> {
+    if let Some(object) = for_in_object(vm, proxy_ptr) {
+        return for_in_visits(vm, object, atom);
+    }
     if let Some(hooks) = host_proxy_hooks(vm, proxy_ptr)
         && let Some(has_hook) = hooks.has
     {

@@ -1,6 +1,7 @@
 # A script timeout can lose the globals of a `vm` context
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** The globals are linked before the time limit starts, and the parent asks for the changes of a script that was stopped. Covered by `script_timeout_preserves_the_caller_and_next_turn`.
 **Systems:** Node compatibility, standalone
 **Author:** Claude Code
 **Date:** 2026-12-28

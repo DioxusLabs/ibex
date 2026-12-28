@@ -278,6 +278,8 @@ pub fn call_builtin_extra(
             let preset_len = args.len().saturating_sub(1);
             let saved = vm.push_root(this);
             vm.push_root(this_arg);
+            let proto = crate::proxy::target_get_proto(vm, this).inspect_err(|_| vm.pop_roots(saved))?;
+            vm.push_root(proto);
             let pbase = vm.roots.handles.len();
             for &pa in args.iter().skip(1) {
                 vm.push_root(pa);
@@ -321,6 +323,8 @@ pub fn call_builtin_extra(
                     vm.make_range_error("Out of memory")
                 })?;
             let r_f = vm.push_root(Value::from_object(f));
+            let proto = vm.root_at(saved + 2).as_ptr().unwrap_or(ibex_value::HeapPtr32::NULL);
+            crate::object::set_prototype_of(vm, f, proto).inspect_err(|_| vm.pop_roots(saved))?;
             let live_preset: Vec<Value> = (0..preset_len).map(|i| vm.root_at(pbase + i)).collect();
             vm.attach_bound_callback(
                 vm.root_at(r_f).as_ptr().unwrap(),
@@ -808,7 +812,8 @@ pub fn call_builtin_extra(
         | BuiltinId::AsyncGeneratorProtoMethod
         | BuiltinId::ToPropertyKey
         | BuiltinId::BigIntStep
-        | BuiltinId::ForInKeys => {
+        | BuiltinId::ForInKeys
+        | BuiltinId::ForInTarget => {
             crate::es2024_wave::dispatch_wave(vm, id, this, args)
         }
         _ => {

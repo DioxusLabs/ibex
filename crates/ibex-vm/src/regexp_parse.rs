@@ -134,6 +134,10 @@ impl Parser {
     }
 
     pub(crate) fn parse_disjunction(&mut self) -> Result<Ast, String> {
+        // The functions that walk the tree later need less stack for each level than the parser.
+        if crate::native_stack::low() == Some(true) {
+            return Err("RegExp too large".into());
+        }
         let outside = self.names_in_scope.len();
         let mut elsewhere = Vec::new();
         let mut alts = vec![self.parse_alternative()?];

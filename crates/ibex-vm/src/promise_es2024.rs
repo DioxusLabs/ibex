@@ -1148,92 +1148,7 @@ pub fn builtin_await_promise_then(vm: &mut Vm, args: &[Value]) -> Result<Value, 
         return Ok(scope.get(h_p));
     }
     if args.len() == 2 {
-        let val = args[0];
-        let done = unsafe { value_to_bool(vm.heap.cage_base(), args[1]) };
-        let settled = if !val.is_object() || is_non_thenable_plain_object_and_cache(vm, val) {
-            Some(val)
-        } else if is_plain_promise_cell(vm, val)
-            && crate::object_fast::is_promise_combinator_clean(vm)
-        {
-            let p = val.as_ptr().unwrap();
-            let cell = unsafe { &*(vm.heap.ptr_to_raw(p) as *const ibex_heap::PromiseCell) };
-            let is_fulfilled = cell.header.aux() == crate::promise::PROMISE_FULFILLED;
-            is_fulfilled.then(|| vm.unpack_small_value(cell.result))
-        } else {
-            None
-        };
-        let mut scope = vm.root_scope();
-        // No code can see the result object before its job runs, so make it now. The job then
-        // needs no callback.
-        if let Some(value) = settled {
-            let result = crate::iter_ops::make_iter_result_obj(scope.vm(), value, done)?;
-            let h_result = scope.root(result);
-            let out = alloc_promise(scope.vm())
-                .map_err(|_| scope.vm().make_range_error("Out of memory"))?;
-            let h_out = scope.root(Value::from_object(out));
-            let arg = scope.get(h_result);
-            scope
-                .vm()
-                .enqueue_microtask(crate::vm::MicrotaskJob {
-                    callback: Value::UNDEFINED,
-                    arg,
-                    child: out,
-                    is_reject: false,
-                    host: false,
-                    is_failure_handler: false,
-                })
-                .map_err(|_| scope.vm().make_range_error("Out of memory"))?;
-            return Ok(scope.get(h_out));
-        }
-        let h_val = scope.root(val);
-        let out_p =
-            alloc_promise(scope.vm()).map_err(|_| scope.vm().make_range_error("Out of memory"))?;
-        let h_out = scope.root(Value::from_object(out_p));
-        let v_live = scope.get(h_val);
-        let promise_ctor = Value::from_object(scope.vm_ref().roots.intrinsics.promise_ctor);
-        match builtin_promise_resolve_es2024(scope.vm(), promise_ctor, &[v_live]) {
-            Ok(wrapper) => {
-                if !is_promise(scope.vm_ref(), wrapper) {
-                    return Err(scope
-                        .vm()
-                        .make_type_error("AsyncFromSyncIteratorContinuation expected Promise"));
-                }
-                let h_wrap = scope.root(wrapper);
-                let on_ful = alloc_native_fn(
-                    scope.vm(),
-                    BuiltinId::AsyncFromSyncFulfill as u32,
-                    "",
-                    if done { 1 } else { 0 },
-                )
-                .map_err(|_| scope.vm().make_range_error("Out of memory"))?;
-                let h_of = scope.root(Value::from_object(on_ful));
-                let wrap_ptr = scope.get_ptr(h_wrap);
-                let of_val = scope.get(h_of);
-                let out_ptr = scope.get_ptr(h_out);
-                perform_promise_then(scope.vm(), wrap_ptr, of_val, Value::UNDEFINED, out_ptr)
-                    .map_err(|_| scope.vm().make_range_error("Out of memory"))?;
-                return Ok(scope.get(h_out));
-            }
-            Err(exc) => {
-                if scope.vm_ref().state.status == crate::abi::DISPATCH_BUDGET
-                    || scope.vm_ref().state.status == crate::abi::DISPATCH_OOM
-                {
-                    return Err(exc);
-                }
-                clear_vm_throw(scope.vm());
-                let h_exc = scope.root(exc);
-                let out_ptr = scope.get_ptr(h_out);
-                let exc_live = scope.get(h_exc);
-                crate::promise::settle_promise(
-                    scope.vm(),
-                    out_ptr,
-                    crate::promise::PROMISE_REJECTED,
-                    exc_live,
-                )
-                .map_err(|_| scope.vm().make_range_error("Out of memory"))?;
-                return Ok(scope.get(h_out));
-            }
-        }
+        return async_from_sync_continuation(vm, args[0], args[1], None);
     }
     let val = args.first().copied().unwrap_or(Value::UNDEFINED);
     let on_ful = args.get(1).copied().unwrap_or(Value::UNDEFINED);
@@ -1330,13 +1245,146 @@ pub fn builtin_await_promise_then(vm: &mut Vm, args: &[Value]) -> Result<Value, 
     Ok(Value::UNDEFINED)
 }
 
+/// `AsyncFromSyncIteratorContinuation(value, done)`. With an iterator, a rejection before the end
+/// closes it.
+fn async_from_sync_continuation(vm: &mut Vm, val: Value, done: Value, iterator: Option<Value>) -> Result<Value, Value> {
+    let done = unsafe { value_to_bool(vm.heap.cage_base(), done) };
+    let settled = if !val.is_object() || is_non_thenable_plain_object_and_cache(vm, val) {
+        Some(val)
+    } else if is_plain_promise_cell(vm, val)
+        && crate::object_fast::is_promise_combinator_clean(vm)
+    {
+        let p = val.as_ptr().unwrap();
+        let cell = unsafe { &*(vm.heap.ptr_to_raw(p) as *const ibex_heap::PromiseCell) };
+        let is_fulfilled = cell.header.aux() == crate::promise::PROMISE_FULFILLED;
+        is_fulfilled.then(|| vm.unpack_small_value(cell.result))
+    } else {
+        None
+    };
+    let mut scope = vm.root_scope();
+    // No code can see the result object before its job runs, so make it now. The job then
+    // needs no callback.
+    if let Some(value) = settled {
+        let result = crate::iter_ops::make_iter_result_obj(scope.vm(), value, done)?;
+        let h_result = scope.root(result);
+        let out = alloc_promise(scope.vm())
+            .map_err(|_| scope.vm().make_range_error("Out of memory"))?;
+        let h_out = scope.root(Value::from_object(out));
+        let arg = scope.get(h_result);
+        scope
+            .vm()
+            .enqueue_microtask(crate::vm::MicrotaskJob {
+                callback: Value::UNDEFINED,
+                arg,
+                child: out,
+                is_reject: false,
+                host: false,
+                is_failure_handler: false,
+            })
+            .map_err(|_| scope.vm().make_range_error("Out of memory"))?;
+        return Ok(scope.get(h_out));
+    }
+    let h_val = scope.root(val);
+    let h_iter = scope.root(iterator.filter(|_| !done).unwrap_or(Value::UNDEFINED));
+    let out_p =
+        alloc_promise(scope.vm()).map_err(|_| scope.vm().make_range_error("Out of memory"))?;
+    let h_out = scope.root(Value::from_object(out_p));
+    let v_live = scope.get(h_val);
+    let promise_ctor = Value::from_object(scope.vm_ref().roots.intrinsics.promise_ctor);
+    match builtin_promise_resolve_es2024(scope.vm(), promise_ctor, &[v_live]) {
+        Ok(wrapper) => {
+            if !is_promise(scope.vm_ref(), wrapper) {
+                return Err(scope
+                    .vm()
+                    .make_type_error("AsyncFromSyncIteratorContinuation expected Promise"));
+            }
+            let h_wrap = scope.root(wrapper);
+            let on_ful = alloc_native_fn(
+                scope.vm(),
+                BuiltinId::AsyncFromSyncFulfill as u32,
+                "",
+                if done { 1 } else { 0 },
+            )
+            .map_err(|_| scope.vm().make_range_error("Out of memory"))?;
+            let h_of = scope.root(Value::from_object(on_ful));
+            let on_rej = if scope.get(h_iter).is_object() {
+                let close = alloc_native_fn(scope.vm(), BuiltinId::AsyncFromSyncFulfill as u32, "", CLOSE_ON_REJECT)
+                    .map_err(|_| scope.vm().make_range_error("Out of memory"))?;
+                let h_close = scope.root(Value::from_object(close));
+                let bound = alloc_native_fn(scope.vm(), BuiltinId::BoundCallback as u32, "", u32::MAX)
+                    .map_err(|_| scope.vm().make_range_error("Out of memory"))?;
+                let callback = crate::callbacks::BoundCallback::BoundFn {
+                    target: scope.get(h_close),
+                    this_arg: scope.get(h_iter),
+                    preset_args: Vec::new(),
+                };
+                scope.vm().attach_bound_callback(bound, callback);
+                Value::from_object(bound)
+            } else {
+                Value::UNDEFINED
+            };
+            let h_or = scope.root(on_rej);
+            let on_rej = scope.get(h_or);
+            let wrap_ptr = scope.get_ptr(h_wrap);
+            let of_val = scope.get(h_of);
+            let out_ptr = scope.get_ptr(h_out);
+            perform_promise_then(scope.vm(), wrap_ptr, of_val, on_rej, out_ptr)
+                .map_err(|_| scope.vm().make_range_error("Out of memory"))?;
+            Ok(scope.get(h_out))
+        }
+        Err(exc) => {
+            if scope.vm_ref().state.status == crate::abi::DISPATCH_BUDGET
+                || scope.vm_ref().state.status == crate::abi::DISPATCH_OOM
+            {
+                return Err(exc);
+            }
+            clear_vm_throw(scope.vm());
+            let iter = scope.get(h_iter);
+            let exc = if iter.is_object() {
+                crate::collections::collections_builtins::iter_close_abrupt(scope.vm(), iter, exc)
+            } else {
+                exc
+            };
+            let h_exc = scope.root(exc);
+            let out_ptr = scope.get_ptr(h_out);
+            let exc_live = scope.get(h_exc);
+            crate::promise::settle_promise(
+                scope.vm(),
+                out_ptr,
+                crate::promise::PROMISE_REJECTED,
+                exc_live,
+            )
+            .map_err(|_| scope.vm().make_range_error("Out of memory"))?;
+            Ok(scope.get(h_out))
+        }
+    }
+}
+
+/// Builtin 605 (`AsyncFromSyncStep(value, done, iterator)`): the promise for a step of a sync
+/// iterator in `for await` or `yield*`. An object as `iterator` is closed when the value rejects.
+/// With null, the step failed with the error `value`.
+pub fn builtin_async_from_sync_step(vm: &mut Vm, args: &[Value]) -> Result<Value, Value> {
+    if args[2].is_null() {
+        let promise_ctor = Value::from_object(vm.roots.intrinsics.promise_ctor);
+        return builtin_promise_reject_es2024(vm, promise_ctor, &args[..1]);
+    }
+    async_from_sync_continuation(vm, args[0], args[1], Some(args[2]))
+}
+
+/// The `bound_cap` of an `AsyncFromSyncFulfill` that closes its receiver and throws its argument.
+const CLOSE_ON_REJECT: u32 = 2;
+
 /// Internal fulfillment handler for ES2024 §27.1.4.4 `AsyncFromSyncIteratorContinuation`
-/// (`bound_cap != 0` encodes `done = true`).
+/// (`bound_cap == 1` encodes `done = true`).
 pub fn builtin_async_from_sync_fulfill(
     vm: &mut Vm,
+    this: Value,
     args: &[Value],
     bound_cap: u32,
 ) -> Result<Value, Value> {
     let val = args.first().copied().unwrap_or(Value::UNDEFINED);
+    if bound_cap == CLOSE_ON_REJECT {
+        return Err(crate::collections::collections_builtins::iter_close_abrupt(vm, this, val));
+    }
     crate::iter_ops::make_iter_result_obj(vm, val, bound_cap != 0)
 }

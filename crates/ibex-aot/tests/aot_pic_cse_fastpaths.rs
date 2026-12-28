@@ -1258,8 +1258,7 @@ console.log(narrow(mk()));
     );
     verify_aot_parity("shared_exits", &src, 13);
 
-    // Accessors that throw after their site is cached. The expected output is spelled out because
-    // the interpreter currently misses the enclosing handler here.
+    // Accessors that throw after their site is cached.
     let src = format!(
         r#"
 const traps = {{ get g() {{ throw new Error("get"); }}, set s(v) {{ throw new Error("set" + v); }} }};
@@ -1275,13 +1274,8 @@ function wide(o) {{
 console.log(wide(traps));
 "#
     );
-    let dir = TempDir::new("cached_accessor_throw");
-    let bin = dir.path().join("bin").with_extension(EXE_EXTENSION);
-    let opts = CompileAotOptions { rt_lib_path: Some(ensure_aot_rt_lib()), ubsan: true, ..CompileAotOptions::default() };
-    compile_aot_binary_with_emit(&compile_js(&src), &bin, &opts, &EmitOptions::default()).expect("AOT compile failed");
-    for gc_stress in [false, true] {
-        assert_eq!(run_aot_bin(&bin, gc_stress, None).0, "getset0getset1getset21326");
-    }
+    assert_eq!(run_interpreted(&compile_js(&src), false).0.trim(), "getset0getset1getset21326");
+    verify_aot_parity("cached_accessor_throw", &src, 13);
 }
 
 #[test]

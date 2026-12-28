@@ -18,7 +18,7 @@ static inline int fm_array(VmState *vm, uint8_t *cage, uint64_t v, int write, Fm
         *a = (FmArray){ cage + s + OFF_DA_ELEMS, stored < len ? stored : len, m >> 16 };
         return 1;
     }
-    if ((m & (0xffu | FLAG_TA_AUTO_LEN | frozen)) != CELL_TYPED_ARRAY) return 0;
+    if ((m & (0xffu | FLAG_TA_SLOW_LEN | frozen)) != CELL_TYPED_ARRAY) return 0;
     uint32_t kind = m >> 16;
     if (kind != 8u && !(write == FM_OUTPUT && (kind == 5u || kind == 6u))) return 0;
     uint32_t buffer = rd_u32(o + OFF_TA_BUFFER), handle = rd_u32(o + OFF_TA_EPT), bytes;

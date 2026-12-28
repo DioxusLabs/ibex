@@ -202,7 +202,7 @@ pub(crate) fn emit_ta_hoist_helpers(out: &mut String, prefix: &str) {
     );
     let _ = writeln!(out, "    if (__builtin_expect((ov & PTAG_MASK) != PTAG_OBJECT, 0)) return 0;");
     let _ = writeln!(out, "    const uint8_t *o = cage + (uint32_t)ov; uint32_t m, len; memcpy(&m, o, 4); memcpy(&len, o + 4, 4);");
-    let _ = writeln!(out, "    if (__builtin_expect((m & 0xffu) != CELL_TYPED_ARRAY || (m & FLAG_TA_AUTO_LEN) != 0u || (needs_rw && (m & FLAG_FROZEN) != 0u), 0)) return 0;");
+    let _ = writeln!(out, "    if (__builtin_expect((m & 0xffu) != CELL_TYPED_ARRAY || (m & FLAG_TA_SLOW_LEN) != 0u || (needs_rw && (m & FLAG_FROZEN) != 0u), 0)) return 0;");
     let _ = writeln!(out, "    uint16_t tk = (uint16_t)(m >> 16); if (__builtin_expect(tk > 8u, 0)) return 0;");
     let _ = writeln!(out, "    uint32_t ab_off, ta_h; memcpy(&ab_off, o + 8, 4); memcpy(&ta_h, o + 24, 4);");
     let _ = writeln!(out, "    if (__builtin_expect(ab_off == 0u || ta_h == 0u, 0)) return 0;");

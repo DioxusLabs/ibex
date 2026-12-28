@@ -472,9 +472,9 @@ pub(crate) fn emit_array_guard(out: &mut String, r: u8, is_written: bool, checke
         "0xffu | FLAG_ARRAY_HAS_INDEX_PROPS"
     };
     let ta_flags = if is_written {
-        "0xffu | FLAG_TA_AUTO_LEN | FLAG_FROZEN"
+        "0xffu | FLAG_TA_SLOW_LEN | FLAG_FROZEN"
     } else {
-        "0xffu | FLAG_TA_AUTO_LEN"
+        "0xffu | FLAG_TA_SLOW_LEN"
     };
     let max_kind = if checked { 2u32 } else { 0u32 };
 

@@ -53,11 +53,11 @@ fn recognize(fa: &FuncAnalysis, start: usize) -> Option<Projection> {
     let JNullish { cond, target: exit } = iter.next()? else {
         return None;
     };
-    // Object.assign(x) converts its sole argument to an object. ForInKeys
+    // ForInTarget converts its argument to an object. ForInKeys
     // snapshots enumerable strings. Neither builtin is loaded from a global.
     let CallBuiltin {
         dst: obj,
-        bid: 14,
+        bid: 604,
         base,
         argc: 1,
     } = iter.next()?

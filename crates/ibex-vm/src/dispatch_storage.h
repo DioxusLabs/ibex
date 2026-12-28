@@ -38,7 +38,7 @@ IBEX_ALWAYS_INLINE int storage_index(
          * EPT pointer. Preserve the complete handle, generation, length,
          * shared/resizable and writable-only checks of the live path. */
         uint32_t match = CELL_TYPED_ARRAY | ((role - RANGE_TYPED) << 16);
-        if ((meta & (0xffff00ffu | FLAG_TA_AUTO_LEN | (write ? FLAG_FROZEN : 0))) != match) return 0;
+        if ((meta & (0xffff00ffu | FLAG_TA_SLOW_LEN | (write ? FLAG_FROZEN : 0))) != match) return 0;
         if (write) return inline_ta_put(vm, cage, obj, match, idx, regs[ip[3]]);
         if (!inline_ta_get(vm, cage, obj, match, idx, &value)) return 0;
     } else {

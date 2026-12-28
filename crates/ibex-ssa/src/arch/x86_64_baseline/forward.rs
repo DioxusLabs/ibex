@@ -255,6 +255,18 @@ pub(super) fn untag_object(a: &mut X64Asm<'_>, miss: Label) {
     a.mov32_rr(SCR0, SCR0);
 }
 
+// An ordinary object that inherits directly from the initial Object.prototype.
+pub(super) fn untag_ordinary(a: &mut X64Asm<'_>, miss: Label) {
+    untag_object(a, miss);
+    a.movzx_rm8_sib(SCR1, R_CAGE, SCR0, 1, 0);
+    a.cmp32_ri(SCR1, CELL_OBJECT as i32);
+    a.jcc(Cc::Ne, miss);
+    a.mov_rm32_sib(SCR1, R_CAGE, SCR0, 1, OBJ_OFF_PROTO as i32);
+    a.mov_rm32(SCR2, R_VM, VM_OFF_OBJECT_PROTO as i32);
+    a.cmp32_rr(SCR1, SCR2);
+    a.jcc(Cc::Ne, miss);
+}
+
 // SCR0 is the unshadowed array and SCR2 its direct intrinsic prototype.
 pub(super) fn array_prototype(a: &mut X64Asm<'_>, obj: u8, miss: Label) {
     a.mov_rm64(SCR0, REGS, offset(obj));

@@ -29,7 +29,7 @@ static inline uint8_t *ibex_edit_matrix(VmState *vm, uint8_t *cage, uint64_t mat
     const uint8_t *view = cage + (uint32_t)matrix;
     uint32_t meta = rd_u32(view);
     if ((uint8_t)meta != CELL_TYPED_ARRAY || (meta >> 16) != 0u ||
-        (meta & (FLAG_FROZEN | FLAG_TA_AUTO_LEN))) return NULL;
+        (meta & (FLAG_FROZEN | FLAG_TA_SLOW_LEN))) return NULL;
     uint32_t buffer = rd_u32(view + 8);
     if (!buffer || (rd_u32(cage + buffer) & (255u | FLAG_AB_SHARED | FLAG_AB_RESIZABLE)) != CELL_ARRAY_BUFFER ||
         rd_u32(cage + buffer + 16) != rd_u32(view + 24)) return NULL;

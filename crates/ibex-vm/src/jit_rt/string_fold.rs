@@ -178,7 +178,7 @@ fn scan(vm: &mut Vm, frame: &CallFrame, layout: u64, reason: &mut u8) -> Option<
 
 fn byte_span(vm: &Vm, array: Value, start: usize, n: usize) -> Option<*mut u8> {
     use ibex_heap::{
-        ArrayBufferCell, CellHeader, CellKind, FLAG_AB_RESIZABLE, FLAG_AB_SHARED, FLAG_TA_AUTO_LEN,
+        ArrayBufferCell, CellHeader, CellKind, FLAG_AB_RESIZABLE, FLAG_AB_SHARED, FLAG_TA_AUTO_LEN, FLAG_TA_OTHER_LEN,
         TypedArrayCell, TypedArrayKind,
     };
 
@@ -188,7 +188,7 @@ fn byte_span(vm: &Vm, array: Value, start: usize, n: usize) -> Option<*mut u8> {
     if header.kind() != Some(CellKind::TypedArray)
         || header.aux() != TypedArrayKind::Uint8 as u16
         || header.is_frozen_cell()
-        || header.flags() & FLAG_TA_AUTO_LEN != 0
+        || header.flags() & (FLAG_TA_AUTO_LEN | FLAG_TA_OTHER_LEN) != 0
     {
         return None;
     }

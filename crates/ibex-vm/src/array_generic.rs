@@ -667,7 +667,7 @@ pub fn builtin_array_to_locale_string(vm: &mut Vm, this_val: Value) -> Result<Va
 }
 
 fn join_receiver(vm: &mut Vm, this_val: Value, arg0: Value, locale: bool) -> Result<Value, Value> {
-    if vm.join.calls == MAX_JOIN_DEPTH {
+    if vm.join.calls == MAX_JOIN_DEPTH || crate::native_stack::low() == Some(true) {
         return Err(vm.make_range_error("Maximum call stack size exceeded"));
     }
     vm.join.calls += 1;

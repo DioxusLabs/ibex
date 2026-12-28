@@ -832,7 +832,7 @@ L_enter_construct: ;
                 regs[dst] = result;
                 NEXT_AT(ip + OP_LEN_CALL_BUILTIN);
             }
-        } else if (bid == BID_FOR_IN_KEYS || bid == BID_TAG_ARGUMENTS_OBJ || bid == BID_REGEXP_LIT_TEST || bid == BID_REGEXP_CTOR || bid == BID_CREATE_DATA_PROPERTY || bid == BID_ARRAY_APPEND_ITERABLE || bid == BID_REFLECT_GET || bid == BID_COPY_DATA_PROPERTIES || bid == BID_OBJECT_ASSIGN || bid == BID_ITER_REST) {
+        } else if (bid == BID_FOR_IN_KEYS || bid == BID_FOR_IN_TARGET || bid == BID_TAG_ARGUMENTS_OBJ || bid == BID_REGEXP_LIT_TEST || bid == BID_REGEXP_CTOR || bid == BID_CREATE_DATA_PROPERTY || bid == BID_ARRAY_APPEND_ITERABLE || bid == BID_REFLECT_GET || bid == BID_COPY_DATA_PROPERTIES || bid == BID_OBJECT_ASSIGN || bid == BID_ITER_REST) {
 #ifdef IBEX_FAST_NUMERIC_STEPS
             if (bid == BID_FOR_IN_KEYS && fp->fn_id < vm->num_funcs &&
                 vm->funcs[fp->fn_id].init_kind == FILTER_KEYS) {

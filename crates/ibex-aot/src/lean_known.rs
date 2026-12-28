@@ -353,7 +353,8 @@ impl<'a> Walk<'a> {
                 _ => Held::Anything,
             };
             s.held.insert(to, held);
-            if read { s.reads.push((key, false, to)); }
+            // After an effect the read is a full one, which can run a getter. Then the next read has to run it again.
+            if read && (quiet || how == How::Pure) { s.reads.push((key, false, to)); }
             s.set(d, Val::Reg(to));
         }
         Some(to)
@@ -689,6 +690,7 @@ impl<'a> Walk<'a> {
             Op::CallBuiltin { dst, bid, base, argc } => match (bid, argc, if argc > 0 { s.val(base) } else { Val::Undefined }) {
                 // The object of a loop over names, the names, a key, and an array that a loop can read by index.
                 (14, 1, v) if s.kind(v) == OBJECT => s.set(dst, v),
+                (604, 1, v @ Val::Made(k)) if s.things[k].names.is_some() => s.set(dst, v),
                 (568, 1, Val::Made(k)) if let Some(names) = s.things[k].names.clone() => {
                     if !names.iter().all(|&n| self.plain(n)) { return None; }
                     let v = s.make(None, names.into_iter().map(Val::Text).collect());
@@ -696,7 +698,7 @@ impl<'a> Walk<'a> {
                 }
                 (549, 1, v @ (Val::Text(_) | Val::Int(_))) => s.set(dst, v),
                 (408, _, Val::Made(k)) => { let list = s.things[k].names.is_none() && !s.things[k].vals.contains(&Val::Hole); s.set(dst, Val::Bool(list)); }
-                (14 | 549 | 568, 1, _) | (408 | 402, _, _) => { self.keep(s, op, How::Quiet)?; }
+                (14 | 549 | 568 | 604, 1, _) | (408 | 402, _, _) => { self.keep(s, op, How::Quiet)?; }
                 _ => { self.keep(s, op, How::Effect)?; }
             },
             Op::Ret(_) | Op::RetUndef => {

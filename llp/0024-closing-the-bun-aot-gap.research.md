@@ -985,6 +985,8 @@ Overflow property reads (`LN_FAR`) stay inline via `ln_ov_cell`. Write barriers 
 
 When a call passes known constants or a fresh object literal to a small compiled target, `lean_known.rs` specializes a single straight-line path through the callee up to a bounded step limit. Fresh object literals consumed only by the specialized path stay in registers and are materialized only if a runtime guard falls back to the general call. Literal property-name tables are deduplicated per function.
 
+Until its first effect the path can still fall back, so a property read that is not a quick one gives up, and the path can reuse the value of a quick one for an equal read. After an effect every read runs in full and can call a getter. The path then keeps each read, because a second read has to call the getter again and pay for it.
+
 ### 24.14 Planned offsets
 
 `lean_layouts.rs` collects property names from object literals and constructor `this` stores across the module. To predict inline slots for a group of at least three fields, one layout must cover every name. Any other layout containing at least half of the names must agree on every slot it shares. Thus an unrelated pair of names in a different order can no longer rule out a plan for a five-field group. This affects the guess alone. The runtime still verifies the shape and the actual slots before using a constant offset.

@@ -802,6 +802,13 @@ LN_LEAF_STORE uint32_t lq_keys(uint32_t o) {
     return ln_kind(cage, o, CELL_OBJECT) ? ln_keys(vm, o) : SV_EMPTY;
 }
 /* `for (k in o)` over the own keys of a plain object. */
+/* The object of a loop over names, which needs no wrapper if no proxy is on its prototype chain. */
+LN_LEAF_STORE uint32_t lq_for_in_target(uint32_t o) {
+    LN_VM;
+    if (!ln_kind(cage, o, CELL_OBJECT)) return SV_EMPTY;
+    uint32_t proto = LF(o + OFF_OBJ_PROTO);
+    return proto == 0 || proto == vm->object_proto ? o : SV_EMPTY;
+}
 LN_LEAF_STORE uint32_t lq_for_in(uint32_t o) {
     LN_VM;
     if (!ln_kind(cage, o, CELL_OBJECT)) return SV_EMPTY;

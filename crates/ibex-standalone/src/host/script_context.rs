@@ -243,12 +243,14 @@ impl Link {
                         vm.begin_gc_job(job);
                     }
                     let base = Self::get(vm).base.replace(Some(vm.live_stack_depth()));
-                    let result = run_timed(vm, ms, |vm| {
-                        if outer {
-                            Self::checkpoint(vm)?;
-                        }
-                        Self::evaluate(vm, code, input, file)
-                    });
+                    // The limit is for the script. If it could also stop the
+                    // input, the globals in that input would be lost.
+                    let ready = if outer { Self::checkpoint(vm) } else { Ok(()) }
+                        .and_then(|()| Self::apply(vm, input));
+                    let result = match ready {
+                        Ok(value) => run_timed(vm, ms, |vm| Self::evaluate(vm, code, value, file)),
+                        Err(e) => Some(Err(e)),
+                    };
                     Self::get(vm).base.set(base);
                     let response = result.map_or(Response::Timeout, Response::Result);
                     Self::get(vm).send.send(response).ok()?;
@@ -547,9 +549,13 @@ impl Link {
         .map_err(|e| VmError::Thrown(vm.format_value(e)))
     }
 
-    fn evaluate(vm: &mut Vm, program: Option<Vec<u8>>, input: Vec<u8>, file: Option<String>) -> Result<Vec<u8>, VmError> {
+    // Take the values of the caller into this realm.
+    fn apply(vm: &mut Vm, input: Vec<u8>) -> Result<Value, VmError> {
         let args = alloc_u8_array(vm, input).map_err(|_| VmError::OutOfMemory)?;
-        let response = Self::call(vm, 0., args, false)?;
+        Self::call(vm, 0., args, false)
+    }
+
+    fn evaluate(vm: &mut Vm, program: Option<Vec<u8>>, response: Value, file: Option<String>) -> Result<Vec<u8>, VmError> {
         let response = if let Some(bytes) = program {
             let checkpoint = Self::get(vm).after_evaluate;
             let id = vm.modules.len() as u32;

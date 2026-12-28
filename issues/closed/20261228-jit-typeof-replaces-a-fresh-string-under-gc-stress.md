@@ -1,6 +1,7 @@
 # JIT: `typeof` replaces a string made just before it under GC stress
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** `typeof` no longer allocates. Its result comes from the preallocated strings.
 **Systems:** JIT, GC
 **Author:** Claude Code
 **Date:** 2026-12-28

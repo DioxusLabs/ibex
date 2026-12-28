@@ -1152,7 +1152,7 @@ impl<'a> Arm64Emitter<'a> {
                     a.b_cond(ArmCond::Ne, dlbl);
                     a.add_x_uxtw(X_SCR2, X_CAGE, X_SCR0);
                     a.ldr_w(X_SCR1, X_SCR2, 0);
-                    a.mov_imm64(X_SCR3, 0xFF);
+                    a.mov_imm64(X_SCR3, u64::from(0xff | ibex_heap::FLAG_TA_OTHER_LEN));
                     a.and_w(X_SCR3, X_SCR1, X_SCR3);
                     a.cmp_w_imm(X_SCR3, CELL_TYPED_ARRAY as u32);
                     a.b_cond(ArmCond::Ne, dlbl);

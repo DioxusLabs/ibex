@@ -884,7 +884,7 @@ int ibex_try_ta_fill_zero_fast(
     uint64_t hdr; memcpy(&hdr, ta, 8);
     uint32_t meta = (uint32_t)hdr, len = (uint32_t)(hdr >> 32);
     uint16_t tk = (uint16_t)(meta >> 16);
-    if ((meta & 0xffu) != CELL_TYPED_ARRAY || (meta & FLAG_TA_AUTO_LEN) != 0u || tk > 8u) return 0;
+    if ((meta & 0xffu) != CELL_TYPED_ARRAY || (meta & FLAG_TA_SLOW_LEN) != 0u || tk > 8u) return 0;
     uint32_t start = 0u;
     if (argc == 2u) {
         uint64_t sv = args[1];
@@ -934,7 +934,7 @@ int ibex_try_ta_fill_byte_fast(
     uint64_t hdr; memcpy(&hdr, ta, 8);
     uint32_t meta = (uint32_t)hdr, len = (uint32_t)(hdr >> 32);
     uint16_t tk = (uint16_t)(meta >> 16);
-    if ((meta & 0xffu) != CELL_TYPED_ARRAY || (meta & FLAG_TA_AUTO_LEN) != 0u || tk > 2u) return 0;
+    if ((meta & 0xffu) != CELL_TYPED_ARRAY || (meta & FLAG_TA_SLOW_LEN) != 0u || tk > 2u) return 0;
     uint32_t start = 0u, end = len;
     if (argc >= 2u && args[1] != ETAG_UNDEFINED) {
         if (args[1] >= FIRST_TAG_BITS) return 0;

@@ -141,7 +141,7 @@ __attribute__((noinline)) int ibex_try_get_non_obj_cell(
     } else if (ck == CELL_PROMISE) {
         uint32_t proto, props; memcpy(&proto, obj + 8, 4); memcpy(&props, obj + 20, 4);
         if (props == 0u && proto == vm->promise_proto) synth = SYNTH_SHAPE_PROMISE;
-    } else if (ck == CELL_TYPED_ARRAY && (meta & FLAG_TA_AUTO_LEN) == 0u) {
+    } else if (ck == CELL_TYPED_ARRAY && (meta & FLAG_TA_SLOW_LEN) == 0u) {
         uint32_t ab_off, props; memcpy(&ab_off, obj + 8, 4); memcpy(&props, obj + 32, 4);
         if (ab_off != 0u && props == 0u) {
             const uint8_t *ab = cage + ab_off;

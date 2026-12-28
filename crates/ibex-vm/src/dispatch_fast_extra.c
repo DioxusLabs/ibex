@@ -777,6 +777,17 @@ int ibex_try_call_builtin_extra2(
     uint64_t *out_val
 ) {
     // @ref LLP 0007.016#2.3 — With no source arguments, ToObject preserves even a proxy unchanged.
+    if (bid == BID_FOR_IN_TARGET && (args[0] & PTAG_MASK) == PTAG_OBJECT) {
+        /* A proxy on the prototype chain needs the wrapper of the slow path. */
+        const uint8_t *o = cage + (uint32_t)args[0];
+        for (uint32_t hops = 0u; hops < 16u; hops++) {
+            if (*o != CELL_OBJECT && *o != CELL_ARRAY) return 0;
+            uint32_t next = rd_u32(o + (*o == CELL_OBJECT ? OFF_OBJ_PROTO : OFF_ARR_PROTO));
+            if (next == 0u) { *out_val = args[0]; return 1; }
+            o = cage + next;
+        }
+        return 0;
+    }
     if (bid == BID_OBJECT_ASSIGN && argc == 1u && (args[0] & PTAG_MASK) == PTAG_OBJECT) {
         *out_val = args[0];
         return 1;

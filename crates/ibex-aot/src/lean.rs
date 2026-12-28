@@ -163,7 +163,7 @@ fn leaves(prep: &PreparedModule<'_>, targets: &Targets, body: &Body, webs: &Webs
         Op::Call2 { callee, .. } => !held(callee, 2),
         Op::Call3 { callee, .. } => !held(callee, 3),
         Op::CallBuiltin { bid: SUPER, base, .. } => !is_undefined(fa, i, base + 1),
-        Op::CallBuiltin { bid, .. } => !matches!(bid, 14 | 402 | 408 | 549 | 568),
+        Op::CallBuiltin { bid, .. } => !matches!(bid, 14 | 402 | 408 | 549 | 568 | 604),
         Op::DefineOwn { flags, .. } => flags != PLAIN,
         Op::NewArrayWithBuffer { tid, .. } => !empty(prep, tid),
         Op::NewArray { .. } | Op::ArrayPush { .. } | Op::PutByVal { .. } | Op::PutByIdx { .. } | Op::In { .. } | Op::IterNext { .. } => false,
@@ -1195,6 +1195,7 @@ impl Lean<'_> {
                     // A property key, the operand of a spread and the keys of a loop.
                     (549, Some(a)) => self.alloc(i, dst, &format!("LIKELY(TAG({a}) != 0) ? {a} : SV_EMPTY"), &call),
                     (14, Some(a)) if argc == 1 => self.alloc(i, dst, &format!("LIKELY(TAG({a}) == 0) ? {a} : SV_EMPTY"), &call),
+                    (604, Some(a)) => self.alloc(i, dst, &format!("lq_for_in_target({a})"), &call),
                     (568, Some(a)) if self.for_in_arrays.contains(&self.webs.output[i][&dst]) => {
                         let kw = self.webs.output[i][&dst];
                         let slow = self.slow(i, &call);

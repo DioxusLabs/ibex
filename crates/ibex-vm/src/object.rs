@@ -556,11 +556,16 @@ pub fn set_prototype_of(vm: &mut Vm, obj_ptr: HeapPtr32, new_proto: HeapPtr32) -
                     Some(CellKind::Closure) => {
                         #[cfg(all(unix, feature = "jit", target_arch = "x86_64"))]
                         vm.state.invalidate_forward_proofs();
-                        (*(raw as *mut ClosureCell)).proto = new_proto;
+                        let cell = &mut *(raw as *mut ClosureCell);
+                        cell.proto = new_proto;
+                        cell.header.meta &= !ibex_heap::FLAG_FN_CUSTOM_PROTO;
+                        if new_proto == vm.roots.intrinsics.function_proto {
+                            cell.header.meta |= ibex_heap::FLAG_FN_CUSTOM_PROTO;
+                        }
                     }
                     Some(CellKind::Array) => (*(raw as *mut ArrayCell)).proto = new_proto,
                     Some(CellKind::NativeFn) => (*(raw as *mut NativeFnCell)).proto = new_proto,
-                    Some(CellKind::TypedArray) => write_typed_array_proto(raw, new_proto),
+                    Some(CellKind::TypedArray) => write_typed_array_proto(vm, obj_ptr, new_proto),
                     Some(CellKind::ArrayBuffer) => (*(raw as *mut ibex_heap::ArrayBufferCell)).proto = new_proto,
                     Some(CellKind::RegExp) => (*(raw as *mut ibex_heap::RegExpCell)).proto = new_proto,
                     Some(CellKind::Promise) => (*(raw as *mut ibex_heap::PromiseCell)).proto = new_proto,
@@ -587,11 +592,19 @@ pub fn set_prototype_of(vm: &mut Vm, obj_ptr: HeapPtr32, new_proto: HeapPtr32) -
 /// the default prototype here.
 ///
 /// # Safety
-/// `raw` must point to a live typed-array cell.
-unsafe fn write_typed_array_proto(raw: *mut u8, proto: HeapPtr32) {
-    let ta = unsafe { &mut *(raw as *mut ibex_heap::TypedArrayCell) };
+/// `view` must be a live typed-array cell.
+unsafe fn write_typed_array_proto(vm: &mut Vm, view: HeapPtr32, proto: HeapPtr32) {
+    let getter = crate::builtins::BuiltinId::TypedArrayLengthGetter;
+    let native = crate::pic_cache::is_intrinsic_proto_getter_chain(vm, proto, vm.wk.length, getter);
+    let ta = unsafe { &mut *(vm.heap.ptr_to_raw(view) as *mut ibex_heap::TypedArrayCell) };
     ta.proto = proto;
     ta.header.meta |= ibex_heap::FLAG_TA_CUSTOM_PROTO;
+    // Compiled code and the interpreter read the length from a cell without this flag.
+    if native {
+        ta.header.meta &= !ibex_heap::FLAG_TA_OTHER_LEN;
+    } else {
+        ta.header.meta |= ibex_heap::FLAG_TA_OTHER_LEN;
+    }
 }
 
 /// Give a typed array that nothing refers to yet another prototype. Being new,
@@ -600,7 +613,7 @@ unsafe fn write_typed_array_proto(raw: *mut u8, proto: HeapPtr32) {
 /// # Safety
 /// `view` must be a live typed-array cell, and `proto` a live object.
 pub unsafe fn set_new_typed_array_prototype(vm: &mut Vm, view: HeapPtr32, proto: HeapPtr32) {
-    unsafe { write_typed_array_proto(vm.heap.ptr_to_raw(view), proto) };
+    unsafe { write_typed_array_proto(vm, view, proto) };
     vm.heap.write_barrier_ptr(view, proto);
     mark_as_prototype_chain(vm, proto);
 }

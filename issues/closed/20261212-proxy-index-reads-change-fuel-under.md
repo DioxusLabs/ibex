@@ -1,6 +1,7 @@
 # Proxy index reads change fuel under forced garbage collection
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Fuel is already the same with and without GC stress on main. Covered by `proxy_index_reads_cost_the_same_fuel_under_gc_stress`.
 **Systems:** VM, Fuel
 **Author:** Codex
 **Date:** 2026-12-12

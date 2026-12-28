@@ -399,6 +399,7 @@ impl crate::vm::Vm {
         let end = self.state.nursery_ptr.checked_add(align8(size_of::<NativeFnCell>()) as u32)?;
         if !named
             || !props.is_null()
+            || crate::object::prototype_of(self, target) != self.roots.intrinsics.function_proto
             || header.flags() & (FLAG_FN_NAME_DELETED | FLAG_FN_LENGTH_DELETED) != 0
             || !self.can_nursery_bump()
             || end > self.state.nursery_end

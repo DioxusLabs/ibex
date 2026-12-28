@@ -64,13 +64,13 @@ pub(super) fn ept_entry(a: &mut X64Asm<'_>, kind: u32, dlbl: super::Label) {
 pub(super) fn typed_array_data(a: &mut X64Asm<'_>, kind: u8, dlbl: super::Label) {
     a.mov_rm32_sib(SCR1, R_CAGE, SCR2, 1, 0);
     if compact_view_checks() {
-        // Keep the cell tag and both kind bytes. Only the flags can vary.
-        a.and32_ri(SCR1, 0xffff_00ff);
+        // Keep the cell tag, both kind bytes, and the flag for another `length`.
+        a.and32_ri(SCR1, 0xffff_00ff | ibex_heap::FLAG_TA_OTHER_LEN);
         a.cmp32_ri(SCR1, (i32::from(kind) << 16) | CELL_TYPED_ARRAY as i32);
         a.jcc(Cc::Ne, dlbl);
     } else {
         a.mov32_rr(SCR3, SCR1);
-        a.and32_ri(SCR3, 0xFF);
+        a.and32_ri(SCR3, 0xFF | ibex_heap::FLAG_TA_OTHER_LEN);
         a.cmp32_ri(SCR3, CELL_TYPED_ARRAY as i32);
         a.jcc(Cc::Ne, dlbl);
         a.shr32_imm(SCR1, 16);

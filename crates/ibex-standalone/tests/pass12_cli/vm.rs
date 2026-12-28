@@ -1082,6 +1082,7 @@ const error={code:'ERR_SCRIPT_EXECUTION_TIMEOUT'};
 assert.throws(()=>spin.runInThisContext({timeout:10}),error);
 assert.equal(vm.runInThisContext('6*7'),42);
 assert.throws(()=>spin.runInContext(env,{timeout:10}),error);
+assert.ok('end' in env);
 setImmediate(()=>{
   assert.equal(vm.runInContext('x',env),42);
   console.log('ok');

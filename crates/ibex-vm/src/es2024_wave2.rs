@@ -662,6 +662,9 @@ fn flatten_into_array(
     depth: f64,
     mapper_fn: Option<(Value, Value)>,
 ) -> Result<u64, Value> {
+    if crate::native_stack::low() == Some(true) {
+        return Err(vm.make_range_error("Maximum call stack size exceeded"));
+    }
     let mut scope = vm.root_scope();
     let h_tgt = scope.root(target);
     let h_src = scope.root(source);
@@ -865,6 +868,8 @@ fn is_object_proto_for_in_clean(vm: &mut Vm) -> bool {
 /// Fast ES2024 `for..in` enumerable string key collector (walk own + prototype chain with shadowing).
 /// Replaces the compiler's 55-line bytecode loop calling `getOwnPropertyNames` + `getOwnPropertyDescriptor`.
 pub fn builtin_for_in_keys(vm: &mut Vm, target: Value) -> Result<Value, Value> {
+    let wrapped = target.as_ptr().filter(|_| target.is_object()).and_then(|p| crate::proxy::for_in_object(vm, p));
+    let target = wrapped.unwrap_or(target);
     if target.is_null() || target.is_undefined() {
         let arr = crate::array::alloc_array(vm, 0, ibex_heap::ElementsKind::PackedValues)
             .map_err(|_| vm.make_range_error("Out of memory"))?;
@@ -994,7 +999,9 @@ pub fn builtin_for_in_keys(vm: &mut Vm, target: Value) -> Result<Value, Value> {
                 }
                 let h_kv = scope.root(kv);
                 let cur_p = scope.get_ptr(h_cur);
-                if let Some(is_enum) = crate::proxy::proxy_own_prop_enumerable(scope.vm(), cur_p, ka)? {
+                // The loop asks for the descriptor before it visits the key, and only once.
+                let own = if wrapped.is_some() { Some(true) } else { crate::proxy::proxy_own_prop_enumerable(scope.vm(), cur_p, ka)? };
+                if let Some(is_enum) = own {
                     seen.insert(ka);
                     if is_enum {
                         let kv_live = scope.get(h_kv);

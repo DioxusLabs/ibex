@@ -961,7 +961,7 @@ impl<'a> Lower<'_, '_, 'a> {
         // ForIn/OfHeadEvaluation boxes once. Both enumeration and the later
         // deletion check need the same object, including for a string RHS.
         let object = self.alloc()?;
-        self.emit_to_object(object, value)?;
+        self.call_builtin(object, 604, &[value])?;
         let keys = self.enumerable_keys(object)?;
         let length = self.alloc()?;
         self.emit(Opcode::GetLength, &[length, keys]);

@@ -1,6 +1,7 @@
 # Appending a number to a string in its own step is quadratic
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** A number appended to a long string uses the append path of two strings. The first three loops now grow linearly. The fourth, which puts the long string last, still copies it each time. Covered by `appending_a_number_to_a_long_string_keeps_its_storage`.
 **Systems:** VM
 **Author:** Claude
 **Date:** 2026-12-25

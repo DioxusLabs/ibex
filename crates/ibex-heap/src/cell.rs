@@ -91,6 +91,9 @@ pub const FLAG_FN_LENGTH_DELETED: u32 = 1 << 15;
 pub const FLAG_TA_CUSTOM_PROTO: u32 = 1 << 13;
 /// Marks a `TypedArrayCell` as length-tracking over a resizable `ArrayBuffer`.
 pub const FLAG_TA_AUTO_LEN: u32 = 1 << 15;
+/// On `CellKind::TypedArray`, `length` was not the native getter when the view got its custom
+/// prototype. The length in the cell is then not what `view.length` gives.
+pub const FLAG_TA_OTHER_LEN: u32 = 1 << 12;
 /// Marks a rejected `PromiseCell` that has had zero rejection reactions attached yet.
 ///
 /// @ref LLP 0014.000#23-bounded-deterministic-unhandled-promise-rejection-tracking — unhandled promise flag
@@ -108,9 +111,16 @@ pub const FLAG_DATAVIEW: u32 = 1 << 12;
 /// `HeapPtr32` (currently used by direct Promise resolve/reject functions pointing at their
 /// `PromiseCell`, avoiding `BoundCallback` side-table growth and major GC churn).
 pub const FLAG_NF_BOUND_PTR: u32 = 1 << 12;
+/// On `CellKind::Closure`, bit 12 marks a function whose prototype was set to
+/// `Function.prototype`. Without it, that value in the cell of an async function or a generator
+/// stands for the intrinsic prototype of its kind.
+pub const FLAG_FN_CUSTOM_PROTO: u32 = 1 << 12;
 /// On `CellKind::Proxy`, bit 12 marks a host-owned proxy whose `[[Get]]` and `[[Set]]`
 /// dispatch directly to `Vm::host_ext.native_proxy_hooks`.
 pub const FLAG_PROXY_HOST: u32 = 1 << 12;
+/// On `CellKind::Proxy`, bit 13 marks the VM's own wrapper around the object of a `for…in` loop
+/// that has a proxy on its prototype chain. Guest code never sees the wrapper.
+pub const FLAG_PROXY_FOR_IN: u32 = 1 << 13;
 
 #[repr(u8)]
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]

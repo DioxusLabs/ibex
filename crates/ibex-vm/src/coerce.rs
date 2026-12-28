@@ -600,6 +600,16 @@ fn concat_primitive(
     debug_assert!(suffix.is_ascii());
     let ptr = vm.root_at(text_root).as_ptr().unwrap();
     let (bytes, wide, units, _) = unsafe { crate::string::string_parts(&vm.heap, ptr) };
+    // A long string has room at its end, so a loop that appends to it doesn't copy it each time.
+    if text_first && units >= 256 {
+        return vm
+            .alloc_ascii(suffix.as_bytes())
+            .and_then(|suffix| {
+                let text = vm.root_at(text_root);
+                crate::string_ops::string_concat_values(vm, text, Value::from_string(suffix))
+            })
+            .map_err(|_| vm.make_range_error("Out of memory"));
+    }
     let total = (units as usize).saturating_add(suffix.len());
     if total > (i32::MAX as usize) / 2 {
         vm.heap.latch_oom();
@@ -674,7 +684,8 @@ fn try_concat_str_i32_fast(
         let (r, tb, _, _) = crate::string::string_parts(&vm.heap, sp);
         (r.len(), tb)
     };
-    if tb {
+    // `concat_primitive` appends to a long string in place.
+    if tb || (str_first && s_len >= 256) {
         return None;
     }
     let mut nbuf = [0u8; 16];

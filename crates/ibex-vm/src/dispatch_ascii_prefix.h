@@ -46,7 +46,7 @@ static inline uint32_t ibex_aot_ascii_prefix(
     uint32_t ta_meta, length, buffer, ta_handle, buffer_handle, capacity;
     memcpy(&ta_meta, ta, 4);
     if ((uint8_t)ta_meta != CELL_TYPED_ARRAY || (ta_meta >> 16) > 1u ||
-        (ta_meta & (FLAG_FROZEN | FLAG_TA_AUTO_LEN))) return 0;
+        (ta_meta & (FLAG_FROZEN | FLAG_TA_SLOW_LEN))) return 0;
     memcpy(&length, ta + 4, 4);
     memcpy(&buffer, ta + 8, 4);
     if (!buffer || dst_index > length || count > length - dst_index) return 0;

@@ -50,6 +50,56 @@ fn empty_slice_and_concat_results_remain_writable_after_restore() {
     assert_eq!(restored.call_global("check", &[]).unwrap(), Value::TRUE);
 }
 
+#[test]
+fn snapshot_keeps_changed_prototypes_of_functions_and_views() {
+    let ibc = ibex_compile::compile_source(
+        r#"
+        const list = [async () => {}, Object.setPrototypeOf(async () => {}, Function.prototype)];
+        class Long extends Uint8Array { get length() { return 99; } }
+        const views = [new Uint8Array(2), new Long(2)];
+        globalThis.read = () => [...list.map(f => f.constructor === Function), ...views.map(v => v.length)].join();
+        "#,
+        &ibex_compile::CompileOptions::default(),
+    )
+    .unwrap();
+    let mut vm = Vm::new(VmConfig { lockdown: false, ..VmConfig::default() }).unwrap();
+    vm.run_module(ibc).unwrap();
+    let image = save_snapshot(&mut vm).unwrap();
+    let mut restored = Vm::from_snapshot(&image, DEFAULT_MAX_HEAP_BYTES).unwrap();
+    let out = restored.call_global("read", &[]).unwrap();
+    assert_eq!(restored.format_value(out), "false,true,2,99");
+}
+
+#[test]
+fn snapshot_bytes_do_not_depend_on_unused_space_after_strings() {
+    let image = |fill: u8| {
+        let ibc = ibex_compile::compile_source(
+            r#"
+            const parts = ["pi", "xels"], wide = ["\u754c", "ab"];
+            globalThis.kept = [parts.join(""), parts[0] + parts[1], "Pixels!".slice(1, 6), "PIXELS".toLowerCase(),
+                String(12345), "x" + 7, wide[0] + wide[1], wide.join(""), wide[0].repeat(3), String.fromCharCode(112, 105, 120),
+                JSON.parse('"pix\\u0065"'), "a-b-c".replace("-", "+"), encodeURIComponent("\u00e9"), "x\u754c".at(-1)];
+            globalThis.read = () => kept.join();
+            "#,
+            &ibex_compile::CompileOptions::default(),
+        )
+        .unwrap();
+        let mut vm = Vm::new(VmConfig::default()).unwrap();
+        // SAFETY: nothing lives between these two offsets of the nursery.
+        unsafe {
+            let (start, end) = (vm.state.nursery_ptr as usize, vm.state.nursery_end as usize);
+            core::ptr::write_bytes(vm.heap.cage_base().add(start), fill, end - start);
+        }
+        vm.run_module(ibc).unwrap();
+        save_snapshot(&mut vm).unwrap()
+    };
+    let (zeros, junk) = (image(0), image(0xa5));
+    assert!(zeros == junk, "{:?}", zeros.iter().zip(&junk).position(|(a, b)| a != b));
+    let mut restored = Vm::from_snapshot(&junk, DEFAULT_MAX_HEAP_BYTES).unwrap();
+    let out = restored.call_global("read", &[]).unwrap();
+    assert_eq!(restored.format_value(out), "pixels,pixels,ixels,pixels,12345,x7,界ab,界ab,界界界,pix,pixe,a+b-c,%C3%A9,界");
+}
+
 // @ref LLP 0007.016#22-epoch-stamped-object-key-hashing-for-mapsetweakmap-collection_hashrs-collectionsrs-dispatch_fast_extrac-jsonrs — keep every key live so compaction alone cannot discard the index.
 #[test]
 fn snapshot_rebuilds_weak_indexes_with_all_keys_live() {
