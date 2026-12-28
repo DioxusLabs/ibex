@@ -30,6 +30,38 @@ class IbexJSRuntimeHolder final : public JSIRuntimeHolder {
   }
 };
 
+struct JLocale : public jni::JavaClass<JLocale> {
+  static constexpr auto kJavaDescriptor = "Ljava/util/Locale;";
+};
+
+struct JLocaleCategory : public jni::JavaClass<JLocaleCategory> {
+  static constexpr auto kJavaDescriptor = "Ljava/util/Locale$Category;";
+};
+
+/// Hermes uses this locale too. Java changes it when the user selects another language.
+size_t currentLocale(char* out, size_t capacity) noexcept {
+  try {
+    static const auto locale = JLocale::javaClassStatic();
+    static const auto getDefault =
+        locale->getStaticMethod<JLocale::javaobject(JLocaleCategory::javaobject)>("getDefault");
+    // Never deleted: if `exit` deletes it on a thread without JNI, fbjni aborts the process.
+    static const auto format = [] {
+      auto category = JLocaleCategory::javaClassStatic();
+      const auto field = category->getStaticField<JLocaleCategory::javaobject>("FORMAT");
+      return jni::make_global(category->getStaticFieldValue(field)).release();
+    }();
+    static const auto toLanguageTag = locale->getMethod<jstring()>("toLanguageTag");
+    const std::string tag = toLanguageTag(getDefault(locale, format))->toStdString();
+    if (tag.size() <= capacity) {
+      std::memcpy(out, tag.data(), tag.size());
+    }
+    return tag.size();
+  } catch (const std::exception& e) {
+    __android_log_print(ANDROID_LOG_WARN, "IbexInstance", "Failed to read the locale: %s", e.what());
+    return 0;
+  }
+}
+
 struct AssetDropCtx {
   AAsset* asset;
   JavaVM* jvm;
@@ -197,6 +229,7 @@ std::unique_ptr<JSRuntime> JIbexInstance::createJSRuntime(
     facebook::ibex::IbexRuntimeConfig cfg;
     cfg.maxHeapBytes = maxHeapBytes_;
     cfg.bindToCreatingThread = false;
+    cfg.locale = currentLocale;
     auto runtime = facebook::ibex::makeIbexRuntime(cfg);
     auto errorProto = runtime->global()
                           .getPropertyAsObject(*runtime, "Error")

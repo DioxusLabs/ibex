@@ -8,6 +8,7 @@ IbexRuntime::IbexRuntime(const IbexRuntimeConfig& config) {
   if (rt_ == nullptr) {
     throw JSINativeException("Failed to create IbexJsiRuntime");
   }
+  ibex_jsi_set_locale_fn(rt_, config.locale);
   fv_ = ibex_jsi_runtime_fast_view(rt_);
   cageBase_ = fast::cageBase(fv_);
   eptEntriesPtr_ = fv_->ept_entries_ptr;

@@ -12,6 +12,7 @@ pub mod fast;
 pub mod handles;
 pub mod host_bridge;
 pub mod host_object;
+pub mod locale;
 pub mod native_state;
 pub mod objects;
 pub mod prewarm;
