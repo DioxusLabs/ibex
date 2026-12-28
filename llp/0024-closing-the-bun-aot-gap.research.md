@@ -856,9 +856,9 @@ Ordinary code has the typed graphs of §11 and forms for whole loops over number
 
 - A graph holds at least 5% of its functions.
 - More than 20% of the instructions in its loops belong to loops with such a form. In a module of fewer than 16 functions one such loop is enough, because it can be all the work.
-- Such loops call typed copies of functions, and at least 7% of all instructions are arithmetic or element accesses in loops.
+- More than 20% of the instructions in its loops belong to functions whose loops call typed copies of others.
 
-The size of a module tells nothing else. Of 52 programs with 2 to 2,852 functions, measured in both kinds of code, this picks the slower kind for two: fflate, which compact code runs 2.1 times faster, and V8 v7 RegExp, which ordinary code runs 5% faster. The helpers take 90 to 280 KB and up to a second to compile, and executables with compact code are 2 to 46% larger.
+The size of a module tells nothing else. Of 52 programs with 2 to 2,852 functions, measured in both kinds of code, this picks the slower kind for one: V8 v7 RegExp, which ordinary code runs 5% faster. A list benchmark of 13 functions that was not among them stays in ordinary code because of one special loop, though compact code runs it 2.4 times faster. The helpers take 90 to 280 KB and up to a second to compile, and executables with compact code are 2 to 46% larger.
 
 Compact code relies on built-ins that no program can change, so it never runs in a realm that isn't locked down. A program started with `--no-lockdown` then runs ordinary code, but each function that also has compact code is entered through a check and has lost its direct entry point. The compiler can't tell how a program will be started. `ibex3c --aot --aot-no-lockdown` says so and leaves compact code out. The program still needs `--no-lockdown` when it starts.
 

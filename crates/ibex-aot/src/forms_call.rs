@@ -26,6 +26,11 @@ pub struct Leaves {
     pub(crate) calls: BTreeMap<(u32, usize), Vec<u32>>,
 }
 
+impl Leaves {
+    /// Does a loop of function `id` call any of them?
+    pub(crate) fn are_called_by(&self, id: u32) -> bool { self.calls.range((id, 0)..=(id, usize::MAX)).next().is_some() }
+}
+
 pub(crate) fn leaves(module: &PreparedModule<'_>, prefix: &str) -> Leaves {
     let mut out = Leaves::default();
     let mut tried = BTreeSet::new();

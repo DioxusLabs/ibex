@@ -1129,3 +1129,21 @@ fn llp0024_11_own_methods_named_like_builtins_keep_array_lengths() {
         assert_eq!(run_aot_bin(&bin, false, no_lockdown), want, "no lockdown: {no_lockdown}");
     }
 }
+
+/// A loop that calls a typed copy of a function keeps a module in ordinary code only when such loops are more than a
+/// fifth of all loop code.
+/// @ref LLP 0024#243-which-functions-and-modules
+#[test]
+fn llp0024_24_few_loops_with_typed_copies_leave_a_module_compact() {
+    let typed = "
+        function mix(a, n) { let s = 0; for (let i = 0; i < n; i++) { if (a[i] > 2) s = (s * 31 + a[i]) | 0; else s ^= i; } return s; }
+        function rounds(a) { let t = 0; for (let k = 0; k < 9; k++) t = (t + mix(a, a.length) * k) | 0; return t; }
+        console.log(rounds([1, 2, 3, 4, 5]));";
+    let walks: String = (0..40).map(|i| format!("
+        function walk{i}(n) {{ let s = 7; while (n) {{ s = (s * 31 + n.kind) ^ (s >>> 3); if (n.child) s = s * 5 - walk{i}(n.child); n = n.next; }} return s; }}
+        console.log(walk{i}({{ name: 'a', kind: {i}, child: null, next: null }}));")).collect();
+    for (src, compact) in [(typed.to_owned(), false), (walks.clone(), true), (typed.to_owned() + &walks, true)] {
+        let c = ibex_aot::emit_c_module(&compile_js(&src)).unwrap();
+        assert_eq!(c.contains("_lean_"), compact, "{src}");
+    }
+}

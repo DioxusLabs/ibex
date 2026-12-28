@@ -1397,35 +1397,34 @@ fn function(prep: &PreparedModule<'_>, prefix: &str, body: &Body, lean: &BTreeSe
 }
 
 /// Functions of the module that this unit holds. The frame-based code has typed graphs, here of `members` functions,
-/// whole-loop forms for numbers and elements, and typed `copies` of functions that such loops call. Programs that consist
-/// of them to a good part stay there. In a tiny one a single such loop can be all the work. `IBEX_AOT_LEAN` overrides
+/// whole-loop forms for numbers and elements, and typed copies of functions that loops call (`leaves`). Programs whose
+/// loops consist of them to a good part stay there. In a tiny one a single such loop can be all the work. `IBEX_AOT_LEAN` overrides
 /// that, and its value `stress` keeps this code under GC stress, where every allocation collects.
-pub(crate) fn plan(prep: &PreparedModule<'_>, opts: &crate::EmitOptions, members: usize, copies: usize) -> BTreeSet<u32> {
+pub(crate) fn plan(prep: &PreparedModule<'_>, opts: &crate::EmitOptions, members: usize, leaves: &crate::forms::Leaves) -> BTreeSet<u32> {
     let fas = || prep.analyses.iter().flatten();
     let wanted = !opts.ordinary && match std::env::var("IBEX_AOT_LEAN").as_deref() {
         Ok("0") => false,
         Ok("1" | "stress") => true,
         _ => {
-            let (all, count) = (fas().map(|fa| fa.insts.len()).sum::<usize>(), fas().count());
-            let (mut looped, mut special, mut arithmetic) = (0, 0, 0);
+            let count = fas().count();
+            let (mut looped, mut special, mut calling) = (0, 0, 0);
             for fa in fas() {
-                let (n, on_numbers) = in_loops(fa);
+                let n = in_loops(fa);
                 looped += n;
-                arithmetic += on_numbers;
+                if leaves.are_called_by(fa.fn_id) { calling += n; }
                 if n > 0 && crate::emit::has_special_loop(prep, fa, &opts.symbol_prefix) { special += n; }
             }
             // A host with its own `main` installs an interrupt handle, so `ln_enter` would never use this code. In a build
             // of selected functions many calls would leave it, and its helpers alone can exceed a limit on the size.
-            opts.emit_main && opts.compile_mask.is_none() && members * 20 < count && (special == 0 || count >= 16 && special * 5 <= looped) && (copies == 0 || arithmetic * 100 < all * 7)
+            opts.emit_main && opts.compile_mask.is_none() && members * 20 < count && (special == 0 || count >= 16 && special * 5 <= looped) && calling * 5 <= looped
         }
     };
     if wanted { fas().filter(|fa| supported(fa)).map(|fa| fa.fn_id).collect() } else { BTreeSet::new() }
 }
-/// Instructions inside loops, and those of them that are arithmetic or element accesses.
-fn in_loops(fa: &FuncAnalysis) -> (usize, usize) {
+/// Instructions inside loops.
+fn in_loops(fa: &FuncAnalysis) -> usize {
     let loops: Vec<_> = fa.insts.iter().filter_map(|i| i.op.jump_target().filter(|&t| t <= i.pc).map(|t| t..=i.pc)).collect();
-    let inside = || fa.insts.iter().filter(|i| loops.iter().any(|l| l.contains(&i.pc)));
-    (inside().count(), inside().filter(|i| is_arithmetic(i.op)).count())
+    fa.insts.iter().filter(|i| loops.iter().any(|l| l.contains(&i.pc))).count()
 }
 fn is_arithmetic(op: Op) -> bool {
     matches!(op, Op::Add { .. } | Op::AddN { .. } | Op::Sub { .. } | Op::SubN { .. } | Op::Mul { .. } | Op::MulN { .. }
