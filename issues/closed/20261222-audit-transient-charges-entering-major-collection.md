@@ -1,6 +1,7 @@
 # Audit transient charges entering major collection under pressure
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** It was committed allocation. The write barrier charged the growth of the remembered set but left the end of the nursery window where it was, so generated and interpreter C code could fill space that no longer fitted under the limit. On a program that keeps writing young objects into old ones, 17 of 85 runs began a major collection up to 24 KB over the limit. The barrier now moves the end of the window by the bytes it charged: none of the 85 do, and six more finish within the same limit. Test: `a_growing_remembered_set_shrinks_the_nursery_window`. The Prettier trace of the ticket was not replayed, since it needs the experimental patch.
 **Systems:** VM, Heap, AOT
 **Author:** Codex
 **Date:** 2026-12-22

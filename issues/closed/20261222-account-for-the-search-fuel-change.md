@@ -1,6 +1,7 @@
 # Account for the Search fuel change across heap caps
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** No longer reproduces. The 30-iteration MiniSearch guest, with its clock replaced by a constant, costs 41,308,840 units in all 26 runs: interpreter, JIT, ordinary and compact AOT, heap caps of 17, 24, 40, 64 MiB and the default, and steps of 4,096, 9,997 and 1,000,003. The output is Node's in each. Measured on Linux x86-64.
 **Systems:** VM, AOT, Fuel
 **Author:** Codex
 **Date:** 2026-12-22

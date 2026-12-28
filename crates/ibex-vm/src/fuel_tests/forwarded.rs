@@ -178,6 +178,30 @@ fn preverification_preserves_flat_map_filter_fuel() {
     assert_eq!(compare(source, 3.0, 4.0), 3);
 }
 
+// @ref LLP 0007.021#22-guarded-array-hof-compiler-inlining-ibex-compilesrcarray_hof_inliners-exprrs-fast_pathsrs —
+// builds with the JIT store more for a frozen array, but must reach the same backedges.
+#[test]
+fn frozen_arrays_cost_the_same_in_every_build() {
+    let run = |array: &str| {
+        let source = r#"
+            let reads = 0;
+            const add = x => { ++reads; return x + 1; };
+            const list = ARRAY;
+            const all = list.map(x => add(x)).length + list.filter(x => add(x) > 2).length;
+            globalThis.answer = all + (list.some(x => add(x) > 4) ? 1 : 0);
+            globalThis.reads = reads;
+        "#;
+        compare(&source.replace("ARRAY", array), 8.0, 12.0)
+    };
+    let plain = run("[1, 2, 3, 4]");
+    // Twelve calls and three backedges for each of the three loops.
+    assert_eq!(plain, 21);
+    assert_eq!(run("Object.freeze([1, 2, 3, 4])"), plain);
+    // Another own property makes both kinds of build call the built-in.
+    let named = run("Object.freeze(Object.assign([1, 2, 3, 4], { name: 1 }))");
+    assert_eq!(named, run("Object.assign([1, 2, 3, 4], { name: 1 })"));
+}
+
 #[test]
 fn preverification_preserves_bound_call_fuel() {
     for (bind, args) in [

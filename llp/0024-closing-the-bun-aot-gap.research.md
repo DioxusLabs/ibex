@@ -696,8 +696,8 @@ paired gap to Bun on handlers. By contrast, removing 1.72 million GraphQL
 return records after forwarding their fields saved another 0.46% of
 process instructions. Guarded early majors reduced Search peak footprint
 from 65.03 to 17.94 MB but raised it by 34% on a retained graph. Keep
-the collector policy unchanged and investigate the [charge trace](../issues/20261222-audit-transient-charges-entering-major-collection.md)
-and [Search fuel change](../issues/20261222-account-for-the-search-fuel-change.md).
+the collector policy unchanged and investigate the [charge trace](../issues/closed/20261222-audit-transient-charges-entering-major-collection.md)
+and [Search fuel change](../issues/closed/20261222-account-for-the-search-fuel-change.md).
 The local evidence is in `target/bun-aot-0038.011/`.
 
 ## 22. Dependent addresses and Prettier document walks (2026-12-22)

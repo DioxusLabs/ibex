@@ -11,9 +11,11 @@ const get = p => `GET /${p} HTTP/1.1\r\nHost: localhost\r\n\r\n`;
 const post = p => `POST /${p} HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\n\r\nhi`;
 const run = (last, ...parts) => new Promise(resolve => {
   const seen = [], ended = [];
-  let bytes = '';
+  let bytes = '', checked = false;
   const check = () => {
-    if (seen.at(-1) !== last || !bytes.includes('done') && last !== '/x') return;
+    if (checked || seen.at(-1) !== last || !bytes.includes('done') && last !== '/x') return;
+    // The end of the body can arrive on its own.
+    checked = true;
     // Leave time for a request that must not arrive.
     setTimeout(() => {
       console.log(seen.join(' '),'|',ended.sort().join(' '),'|',bytes.split('HTTP/1.1 200').length-1);

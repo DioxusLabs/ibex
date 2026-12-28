@@ -375,6 +375,38 @@ impl Vm {
 mod tests {
     use super::*;
 
+    /// C allocates in the nursery without asking, up to a limit that it reads from the state.
+    #[test]
+    fn a_growing_remembered_set_shrinks_the_nursery_window() {
+        let mut vm = Vm::new(crate::VmConfig::default()).unwrap();
+        let proto = vm.roots.intrinsics.object_proto;
+        let roots: Vec<usize> = (0..5000)
+            .map(|_| {
+                let object = crate::object::alloc_object_with_proto(&mut vm, proto, 4).unwrap();
+                vm.push_root(Value::from_object(object))
+            })
+            .collect();
+        vm.collect_major().unwrap();
+        // Leave less than the nursery could take.
+        vm.sync_heap_from_state();
+        let held = vm.heap.max_heap_bytes - vm.heap.charged_bytes() - 64 * 1024;
+        vm.heap.charge_aux(held).unwrap();
+        vm.sync_state_from_heap();
+        let window = |vm: &Vm| (vm.state.nursery_end - vm.state.nursery_ptr) as usize;
+        let room = |vm: &Vm| vm.heap.max_heap_bytes - vm.heap.charged_bytes();
+        let before = room(&vm);
+        assert_eq!(window(&vm), before);
+        vm.state.vm_ptr = &mut vm as *mut Vm as *mut _;
+        for root in roots {
+            let old = vm.root_at(root).as_ptr().unwrap();
+            assert!(!vm.heap.is_nursery(old));
+            // SAFETY: the state belongs to this live VM.
+            unsafe { crate::slow::ibex_slow_write_barrier(&mut *vm.state, old.raw()) };
+            assert_eq!(window(&vm), room(&vm));
+        }
+        assert!(room(&vm) < before, "the set must have grown");
+    }
+
     #[test]
     fn staged_jobs_preserve_order_and_release_slots_even_on_oom() {
         let mut vm = Vm::new(crate::VmConfig::default()).unwrap();
