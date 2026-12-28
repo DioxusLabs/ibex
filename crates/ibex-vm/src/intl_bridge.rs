@@ -625,15 +625,21 @@ fn lookup_intl_proto(vm: &mut Vm, ctor_name: &str) -> HeapPtr32 {
     vm.roots.intrinsics.object_proto
 }
 
-pub(crate) fn format_number_locale(vm: &mut Vm, num: f64, args: &[Value]) -> Result<Value, Value> {
+pub(crate) fn format_number_locale(vm: &mut Vm, num: NumericVal, args: &[Value]) -> Result<Value, Value> {
     let (locales, opts) = read_args(vm, args, "NumberFormat", parse_nf_options)?;
     let nf = NumberFormatter::try_new(&locales, &vm.host_env, opts)
         .map_err(|e| intl_err_to_vm(vm, e))?;
     let key = vm.intl_state.insert_nf(nf);
-    let out = match vm.intl_state.get_or_rebuild_nf(&key) {
-        Ok(f) => f.format(num),
-        Err(e) => return Err(intl_err_to_vm(vm, e)),
-    };
+    format_with(vm, &key, num)
+}
+
+fn format_with(vm: &mut Vm, key: &str, num: NumericVal) -> Result<Value, Value> {
+    let out = match (vm.intl_state.get_or_rebuild_nf(key), num) {
+        (Ok(f), NumericVal::Number(n)) => Ok(f.format(n)),
+        (Ok(f), NumericVal::BigInt(n)) => f.format_integer(&n.to_radix_string(10)),
+        (Err(e), _) => Err(e),
+    }
+    .map_err(|e| intl_err_to_vm(vm, e))?;
     let p = vm
         .alloc_str(&out)
         .map_err(|_| vm.make_range_error("Out of memory"))?;
@@ -941,16 +947,7 @@ pub(crate) fn dispatch_intl(
             let key = vm.format_value(spec_v);
             let arg = args.first().copied().unwrap_or(Value::UNDEFINED);
             let val = to_numeric(vm, arg)?;
-            let s = match (vm.intl_state.get_or_rebuild_nf(&key), val) {
-                (Ok(f), NumericVal::Number(n)) => Ok(f.format(n)),
-                (Ok(f), NumericVal::BigInt(n)) => f.format_integer(&n.to_radix_string(10)),
-                (Err(e), _) => Err(e),
-            }
-            .map_err(|e| intl_err_to_vm(vm, e))?;
-            let p = vm
-                .alloc_str(&s)
-                .map_err(|_| vm.make_range_error("Out of memory"))?;
-            Ok(Value::from_string(p))
+            format_with(vm, &key, val)
         }
         BuiltinId::IntlNumberFormatResolvedOptions => {
             let a_spec = vm.roots.atoms.intern_internal("\0@intl_nf_spec");

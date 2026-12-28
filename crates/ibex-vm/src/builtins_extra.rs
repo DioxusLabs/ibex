@@ -552,7 +552,7 @@ pub fn call_builtin_extra(
             };
             #[cfg(feature = "intl")]
             {
-                crate::intl_bridge::format_number_locale(vm, n, args)
+                crate::intl_bridge::format_number_locale(vm, crate::coerce::NumericVal::Number(n), args)
             }
             #[cfg(not(feature = "intl"))]
             {

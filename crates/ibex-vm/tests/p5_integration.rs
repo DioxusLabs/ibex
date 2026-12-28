@@ -749,6 +749,10 @@ globalThis.argsOut = [
     new Intl.NumberFormat("de", { style: "percent" }).format(12n),
     new Intl.NumberFormat("en", { style: "currency", currency: "USD" }).format(-1234n),
     attempt(() => nf.format(1n << 120000n)),
+    1234567n.toLocaleString("de"),
+    Object(-1234n).toLocaleString(locales("en"), { get style() { return alloc("currency"); }, currency: "USD" }),
+    [1234n, 5].toLocaleString(),
+    attempt(() => BigInt.prototype.toLocaleString.call(1)).split(":")[0],
 ].join("|");
 "#;
     assert_eq!(
@@ -757,7 +761,8 @@ globalThis.argsOut = [
          |EvalError:style|style|EvalError:year|EvalError:digits|TypeError|EvalError:locale\
          |EvalError:value|TypeError\
          |1,234.5;-0;0;NaN;-12,345,678,901,234,567,890;0\
-         |1.200\u{a0}%|-$1,234.00|RangeError:BigInt is too large to format"
+         |1.200\u{a0}%|-$1,234.00|RangeError:BigInt is too large to format\
+         |1.234.567|-$1,234.00|1,234,5|TypeError"
     );
 }
 
