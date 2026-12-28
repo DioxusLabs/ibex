@@ -192,10 +192,12 @@ impl Vm {
         self.roots.microtasks.clear();
         self.roots.rust_microtasks_len = 0;
         let len = (self.state.c_microtasks_len as usize).min(self.roots.c_microtasks.len());
-        for job in &mut self.roots.c_microtasks[..len] {
+        let start = (self.state.c_microtasks_head as usize).min(len);
+        for job in &mut self.roots.c_microtasks[start..len] {
             *job = crate::abi::CMicrotaskJob::default();
         }
         self.state.c_microtasks_len = 0;
+        self.state.c_microtasks_head = 0;
         #[cfg(feature = "host-async-context")]
         {
             self.deferred_hook_active = false;
@@ -208,13 +210,15 @@ impl Vm {
     /// @ref LLP 0007.021#25-pure-c-microtask-staging-queue-for-fulfilled-awaitpromisethen572-abirs-dispatch_abih-vmrs-promisers-dispatch_fast_w18c-dispatch_callincc — FIFO flush of C microtask staging queue
     pub(crate) fn flush_c_microtasks(&mut self) -> Result<(), OutOfMemory> {
         let len = (self.state.c_microtasks_len as usize).min(self.roots.c_microtasks.len());
-        if len == 0 {
+        let start = (self.state.c_microtasks_head as usize).min(len);
+        self.state.c_microtasks_len = 0;
+        self.state.c_microtasks_head = 0;
+        if start >= len {
             return Ok(());
         }
-        self.state.c_microtasks_len = 0;
         // Raw enqueue only grows the Rust deque and charges the heap. It
         // cannot enter JS, collect or append to the staging buffer.
-        for i in 0..len {
+        for i in start..len {
             let job = core::mem::take(&mut self.roots.c_microtasks[i]);
             if let Err(e) = self.enqueue_microtask_raw(MicrotaskJob {
                 callback: job.callback,

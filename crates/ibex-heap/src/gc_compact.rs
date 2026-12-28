@@ -528,6 +528,18 @@ unsafe fn small_copy_bytes(src: *const u8, address: HeapPtr32, header: CellHeade
     }
 }
 
+/// # Safety
+/// `src` and `dst` cover disjoint cells of `bytes` bytes. The two stores may
+/// overlap each other, with identical data in the overlap.
+#[inline(always)]
+unsafe fn copy_ends<const N: usize>(src: *const u8, dst: *mut u8, bytes: usize) {
+    debug_assert!((N..=2 * N).contains(&bytes));
+    unsafe {
+        core::ptr::copy_nonoverlapping(src, dst, N);
+        core::ptr::copy_nonoverlapping(src.add(bytes - N), dst.add(bytes - N), N);
+    }
+}
+
 impl Heap {
     /// Scan a run of mixed cells. Keep a local queue end only across
     /// non-failing copies. The ordinary visitor handles chained forwarding,
@@ -575,27 +587,17 @@ impl Heap {
                     }
                 } else {
                     let bytes = unsafe { small_copy_bytes(src, address, h) };
-                    if (16..=64).contains(&bytes) && bytes as u32 <= self.old_limit - top {
+                    if (16..=128).contains(&bytes) && bytes as u32 <= self.old_limit - top {
                         // SAFETY: the source cell is disjoint from the
                         // reservation. Both copies stay inside it, including
                         // any overlap in the middle. Forward before the next
                         // slot can encounter this source again.
                         unsafe {
                             let dst = base.add(top as usize);
-                            if bytes <= 32 {
-                                core::ptr::copy_nonoverlapping(src, dst, 16);
-                                core::ptr::copy_nonoverlapping(
-                                    src.add(bytes - 16),
-                                    dst.add(bytes - 16),
-                                    16,
-                                );
-                            } else {
-                                core::ptr::copy_nonoverlapping(src, dst, 32);
-                                core::ptr::copy_nonoverlapping(
-                                    src.add(bytes - 32),
-                                    dst.add(bytes - 32),
-                                    32,
-                                );
+                            match bytes {
+                                ..=32 => copy_ends::<16>(src, dst, bytes),
+                                33..=64 => copy_ends::<32>(src, dst, bytes),
+                                _ => copy_ends::<64>(src, dst, bytes),
                             }
                             *src.cast::<CellHeader>() = CellHeader {
                                 meta: h.meta | FLAG_FORWARDED,
@@ -1092,6 +1094,13 @@ mod tests {
         let ignored = record(&mut heap, [empty; 2], 13);
         let alias = SmallValue::from_object(child);
         let untraced = SmallValue::from_object(ignored);
+        // A 128-byte cell and the next larger one exercise both sides of
+        // the bounded copy. Distinct slots expose a misplaced second half.
+        let mut fields: [SmallValue; 28] =
+            core::array::from_fn(|i| SmallValue::from_smi(i as i32).unwrap());
+        fields[27] = alias;
+        let full = record(&mut heap, fields, 16);
+        let larger = record(&mut heap, [alias; 30], 17);
         let text = heap.try_alloc_nursery(string_inline_size(16)).unwrap();
         let slice = heap
             .try_alloc_nursery(size_of::<StringSliceCell>())
@@ -1182,6 +1191,8 @@ mod tests {
                 SmallValue::from_cell(weak),
                 SmallValue::from_boxed_double(number),
                 SmallValue::from_cell(data),
+                SmallValue::from_object(full),
+                SmallValue::from_object(larger),
             ],
             15,
         );
@@ -1201,7 +1212,7 @@ mod tests {
         assert_eq!(scan, heap.old_ptr);
         assert_eq!(status, GC_STATUS_OK);
         for src in [
-            child, capture, slice, text, data, weak, array, large, adjacent, number,
+            child, capture, slice, text, data, weak, array, large, adjacent, number, full, larger,
         ] {
             assert!(unsafe { (*heap.raw_unchecked(src).cast::<CellHeader>()).is_forwarded() });
         }
@@ -1216,15 +1227,20 @@ mod tests {
 
     #[test]
     fn span_failure_publishes_previous_copies_and_preserves_remaining_slots() {
+        span_failure::<2>();
+        span_failure::<28>();
+    }
+
+    fn span_failure<const N: usize>() {
         let mut heap = Heap::new(8 << 20).unwrap();
         heap.gc_stress = false;
-        let first = record(&mut heap, [SmallValue::EMPTY; 2], 4);
-        let second = record(&mut heap, [SmallValue::EMPTY; 2], 5);
+        let first = record(&mut heap, [SmallValue::EMPTY; N], 4);
+        let second = record(&mut heap, [SmallValue::EMPTY; N], 5);
         let src = record(&mut heap, [first, second].map(SmallValue::from_object), 6);
         let dst = heap.evacuate_cell(src).unwrap();
         let start = heap.old_ptr;
         let limit = heap.old_limit;
-        heap.old_limit = start + object_size(2) as u32;
+        heap.old_limit = start + object_size(N as u16) as u32;
         let mut status = GC_STATUS_OK;
         assert_eq!(
             unsafe { heap.scan_spans(dst.raw(), &mut status) },

@@ -8,15 +8,32 @@ use crate::PreparedModule;
 use crate::analyze::{DecodedOp as Op, FuncAnalysis};
 use std::fmt::Write as _;
 
+/// Keep a fixed root for a value that survives multiple call sites. At just
+/// one site `around_names` can spill and reload it like any other local.
+/// @ref LLP 0024#241-values-and-roots — preserve the order of first use across calls.
+pub(super) fn fixed_roots(fa: &FuncAnalysis, webs: &Webs, leaves: &[bool]) -> Vec<usize> {
+    let mut crossings = vec![0usize; webs.regs.len()];
+    let mut order = Vec::new();
+    for (i, &leaves) in leaves.iter().enumerate() {
+        if !leaves { continue; }
+        for web in super::across(fa, webs, i) {
+            if crossings[web] == 0 { order.push(web); }
+            crossings[web] += 1;
+        }
+    }
+    order.retain(|&web| crossings[web] > 1);
+    order
+}
+
 /// Builtin methods with a quick form in `lean_natives.h`: their name, the number of arguments, and the receiver. That
 /// is an array, a map or a set, a string, a string or an array, a regular expression, a view, a function, or the object
 /// with the function itself.
-const FORMS: [(&str, std::ops::RangeInclusive<usize>, Of); 57] = [
+const FORMS: [(&str, std::ops::RangeInclusive<usize>, Of); 58] = [
     ("push", 1..=1, Of::Array), ("pop", 0..=0, Of::Array), ("at", 1..=1, Of::Array), ("join", 0..=1, Of::Array),
     ("get", 1..=1, Of::Collection), ("has", 1..=1, Of::Collection), ("set", 2..=2, Of::Collection), ("add", 1..=1, Of::Collection), ("delete", 1..=1, Of::Collection),
     ("charCodeAt", 1..=1, Of::Text), ("charAt", 1..=1, Of::Text), ("slice", 0..=2, Of::List), ("substring", 1..=2, Of::Text), ("concat", 1..=1, Of::List),
     ("startsWith", 1..=1, Of::Text), ("endsWith", 1..=1, Of::Text), ("localeCompare", 1..=1, Of::Text), ("includes", 1..=1, Of::List), ("indexOf", 1..=1, Of::List),
-    ("test", 1..=1, Of::Pattern), ("exec", 1..=1, Of::Pattern), ("match", 1..=1, Of::Text), ("search", 1..=1, Of::Text), ("replace", 2..=2, Of::Text),
+    ("test", 1..=1, Of::Pattern), ("exec", 1..=1, Of::Pattern), ("match", 1..=1, Of::Text), ("search", 1..=1, Of::Text), ("replace", 2..=2, Of::Text), ("split", 1..=1, Of::Text),
     ("isArray", 1..=1, Of::Holder), ("is", 2..=2, Of::Holder), ("keys", 1..=1, Of::Holder), ("hasOwn", 2..=2, Of::Holder), ("fromCharCode", 1..=1, Of::Holder), ("isInteger", 1..=1, Of::Holder), ("isSafeInteger", 1..=1, Of::Holder),
     ("imul", 2..=2, Of::Holder), ("clz32", 1..=1, Of::Holder), ("floor", 1..=1, Of::Holder), ("ceil", 1..=1, Of::Holder), ("round", 1..=1, Of::Holder), ("trunc", 1..=1, Of::Holder), ("max", 2..=2, Of::Holder), ("min", 2..=2, Of::Holder),
     ("getInt8", 1..=2, Of::View), ("getUint8", 1..=2, Of::View), ("getInt16", 1..=2, Of::View), ("getUint16", 1..=2, Of::View), ("getInt32", 1..=2, Of::View), ("getUint32", 1..=2, Of::View), ("getFloat32", 1..=2, Of::View), ("getFloat64", 1..=2, Of::View),
@@ -91,6 +108,12 @@ impl Lean<'_> {
         }
         let maths = self.builtin(web);
         if let Some(fast) = self.on_numbers(i, dst, maths, regs, &cv, &generic) { self.out += &format!("{code}{fast} }}\n"); return; }
+        // @ref LLP 0024#246-arguments-callbacks-and-text — only the live, unbound constructor is an identity.
+        if this.is_none() && let [x] = &args[..] && let &[d] = self.webs.defs[web].as_slice()
+            && let Some(Op::GetGlobalById { atom, .. }) = self.fa.insts.get(d).map(|p| p.op)
+            && named(self.prep, atom) == Some(b"String") {
+            let _ = write!(code, "if (LIKELY(ln_is_native(cage, {cv}, BID_STRING_CTOR) && !LF({cv} + OFF_NF_BOUND_CAP)) && LIKELY((v = ln_str_ctor(vm, {x})) != SV_EMPTY)) {{}} else ");
+        }
         let method = if this.is_some() { read_by(self.fa, &self.webs, web) } else { self.held(web).filter(|&atom| matches!(known(self.prep, atom), Some((_, Of::Holder)))) };
         if let Some(quick) = method.and_then(|atom| self.quick_form(i, dst, atom, &tv, &args, Some(&cv))) {
             let _ = write!(code, "if ({quick}) {{}} else ");
@@ -148,7 +171,16 @@ impl Lean<'_> {
         if !self.unboxed.contains(&self.webs.output[i][&dst]) && !regs.iter().any(|r| self.unboxed.contains(&self.webs.input[i][r])) { return None; }
         let test: String = regs.iter().zip(["p", "q", "r"]).map(|(&r, out)| format!(" && {}", self.number_of(i, Reg(r), out))).collect();
         let need: String = regs.iter().filter(|&&r| self.reads_number(i, r)).map(|&r| self.need(i, r)).collect();
-        Some(format!("{{ double p, q, r; if (LIKELY(ln_is_native(cage, {cv}, BID_{bid})){test}) {{ {} }} else {{ {need}{} }} }} {} = v;", self.number_to(i, dst, x), self.slow(i, generic), self.d(i, dst)))
+        // @ref LLP 0024#247-numbers-and-elements — two small integers keep their signed order and representation.
+        let small = match (bid, regs) {
+            ("MATH_MIN" | "MATH_MAX", &[a, b]) => {
+                let (a, b) = (self.u(i, a), self.u(i, b));
+                let sign = if bid == "MATH_MAX" { ">" } else { "<" };
+                format!("if (native && SMI2({a}, {b})) v = (int32_t){a} {sign} (int32_t){b} ? {a} : {b}; else ")
+            }
+            _ => String::new(),
+        };
+        Some(format!("{{ double p, q, r; int native = ln_is_native(cage, {cv}, BID_{bid}); {small}if (LIKELY(native){test}) {{ {} }} else {{ {need}{} }} }} {} = v;", self.number_to(i, dst, x), self.slow(i, generic), self.d(i, dst)))
     }
 
     pub(super) fn method_site(&mut self, i: usize, atom: u16, ic: u8) -> usize {
@@ -188,6 +220,7 @@ impl Lean<'_> {
         let is = |name: &str| cv.map_or_else(|| "1".to_owned(), |cv| format!("{cv} == ln_fn[LQ_{name}]"));
         let form = match (of, name) {
             (_, "exec" | "replace") if self.is_unread(i, dst) => format!("lq_unread(LQ_{name}, {o}, {}, {}, {})", arg(0), arg(1), args.len()),
+            (_, "push") => format!("ln_push_in(vm, cage, {o}, {})", arg(0)),
             (_, "pop") => format!("lq_pop({o})"),
             (_, "at") => format!("lq_nth({o}, {})", arg(0)),
             (_, "slice" | "substring" | "replace") => format!("lq_{name}({o}, {}, {})", arg(0), arg(1)),
@@ -216,7 +249,7 @@ impl Lean<'_> {
             Of::Holder => format!("{o} == ln_std[LQ_{name}]"),
             Of::Function => return None,
         };
-        if name == "charCodeAt" { return Some(format!("LIKELY({}) && (LIKELY((v = ln_code_at(cage, {o}, {})) != SV_EMPTY) || (TAG({o}) == STAG_STRING && LIKELY((v = {form}) != SV_EMPTY)))", is(name), arg(0))); }
+        if name == "charCodeAt" { return Some(format!("LIKELY({}) && (LIKELY((v = ln_code_at(vm, cage, {o}, {})) != SV_EMPTY) || (TAG({o}) == STAG_STRING && LIKELY((v = {form}) != SV_EMPTY)))", is(name), arg(0))); }
         if name == "keys" && self.for_in_arrays.contains(&self.webs.output[i][&dst]) {
             let kw = self.webs.output[i][&dst];
             let a = arg(0);

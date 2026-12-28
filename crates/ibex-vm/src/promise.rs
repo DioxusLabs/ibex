@@ -678,7 +678,7 @@ pub(crate) fn drain_microtasks_stepped(
         {
             // C runs only the active module's functions. A drain after a host
             // event starts in the host's module, not in that of the callbacks.
-            if let Some(module) = closure_module(vm, vm.roots.c_microtasks[0].callback)
+            if let Some(module) = closure_module(vm, vm.roots.c_microtasks[vm.state.c_microtasks_head as usize].callback)
                 && module != vm.active_module
             {
                 vm.activate_module(module);

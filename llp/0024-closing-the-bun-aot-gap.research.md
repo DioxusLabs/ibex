@@ -808,7 +808,9 @@ A React reconciler makes about 750,000 calls per iteration and spends no time in
 
 ### 24.1 Values and roots
 
-Values are 32-bit `SmallValue`s in C locals. The closure, the receiver and the first four arguments travel in registers. A value that lives across a call sits in a slot of a root area of the VM (`lean_base` to `lean_end`), allocated at the first entry, which the collector scans and updates up to `lean_sp`. Only slow paths write `lean_sp`. Registers are split into independent values first, so few of them need a slot. `SV_EMPTY` as a result means an exception.
+Values are 32-bit `SmallValue`s in C locals. The closure, the receiver and the first four arguments travel in registers. A value that lives across a call sits in a slot of a root area of the VM (`lean_base` to `lean_end`), allocated at the first entry, which the collector scans and updates up to `lean_sp`. Only slow paths write `lean_sp`. `SV_EMPTY` as a result means an exception.
+
+Split registers into independent values. Reserve a fixed slot for one that lives across at least two ordinary call sites, in the order of the first such use. At a single site, save the local with the temporary roots and reload it before handling either the result or an exception. The same save and reload applies to every slow path that can collect, including repeated visits inside a loop. The closure, receiver and extra arguments keep their existing places.
 
 Each function that calls checks the root area and the native stack, of which half stays free for the runtime: it bounds nested entries by count, not by address. A property read checks them before it runs a getter. A frame exists only at the outer entry (`ln_enter`). Calls to natives, other modules and functions that stay in ordinary code go through it.
 
@@ -821,6 +823,8 @@ Sites with several shapes share one table keyed by shape and name. It also holds
 What the sites learn is static C data that belongs to the first VM that enters it. Another VM of the process, or the same VM after a realm reset, runs ordinary code. The shared table takes no dictionaries: `delete` changes them without a new shape id, and a major collection can give the id of a dead one to an object with other slots. It takes no built-in iterators either, because they share one shape and have different prototypes.
 
 Sites learn only what a minor collection does not move. In a program that allocates little, its methods would stay in the nursery for good, and each call would look them up again. After 4,096 such reads the next refill of fuel at the start of a function runs one minor collection. A refill later in a function does not, because its values have no roots there. This takes Richards from 23.1 to 6.8 ms per iteration.
+
+A slow global read while the global object is young also counts toward that limit. It can run the collection itself before taking any addresses, since its caller has already rooted the live values. A program that never reaches the limit pays for no extra collection.
 
 A lookup [pays for each block of 64 prototypes](0031.017-stepped-array-traversals.rfc.md#execution-mode). After the first payment the compact shared table takes no more inherited or absent properties.
 
@@ -860,6 +864,10 @@ Compact code relies on built-ins that no program can change, so it never runs in
 
 A build of selected functions stays in ordinary code too. Many calls would leave the compact code, and its helpers alone can exceed a limit on the size of the code.
 
+On Apple arm64 a full speed build can compile its compact code separately as soon as the ordinary functions fill one bucket of 48. This lets Clang compile both at once. A single C output and builds on a single core still use one unit. In a speed build Apple Clang also reserves the two state registers in a single unit that contains compact code. The compact entry saves and restores x27 and x28 around each run. A unit containing only ordinary code keeps those registers available to the compiler.
+
+Without a machine profile, a speed build on this target asks Apple Clang to order blocks in the compact shard with ExtTSP and to align function entries to 64 bytes. ExtTSP uses static branch weights here. [Probe the compiler](../crates/ibex-aot/src/cc_flags.rs) first because LLVM's options can differ between releases. Other shards, size builds and sanitizer builds keep their usual settings.
+
 `IBEX_AOT_LEAN=0` and `=1` override the choice. `=stress` also keeps the code under GC stress, to test its roots. Executables of `ibex build` never qualify: their host always installs an interrupt handle, and their main turn can pause.
 
 ### 24.4 Results and limits
@@ -890,7 +898,9 @@ that was never entered.
 
 A function that reads `arguments` or a rest parameter only as a length and as elements gets no array. The caller leaves the values in root slots just below those of the function and passes their number. Any key that is not the index of an argument builds the array after all. `React.createElement` is such a function, called about 15,000 times per iteration in both programs.
 
-`map`, `filter`, `reduce`, `forEach`, `some`, `every` and `find` call a compiled callback directly, for up to 256 elements. The rules for holes, for changes to the array during the loop and for fuel are those of `ibex_try_array_hof_fast`, which takes every other case. Key lists for `for-in` and `Object.keys` come straight from the shape cache of the interpreter.
+A one-argument call through the global `String` can return its argument directly when the live function is the unbound native constructor and the value is already a primitive string. The usual call handles all other conversions, including symbols, user methods and exceptions.
+
+`map`, `filter`, `reduce`, `forEach`, `some`, `every` and `find` call a compiled callback directly for fewer than 1,024 elements. Compact entry excludes host polling and this length precedes the first full traversal charge. The rules for holes, for changes to the array during the loop and for fuel are those of `ibex_try_array_hof_fast`, which takes every other case. Key lists for `for-in` and `Object.keys` come straight from the shape cache of the interpreter.
 
 Appending copies up to 16 bytes with one store whatever the length, because a branch on the length of each piece mispredicts. The buffer of a two-byte string grows in place too. A small integer is formatted into the result. A search in a short one-byte string looks for the first character of the text at eight places at once.
 
@@ -904,9 +914,13 @@ A value that is only used as a number lives in a C `double` from its definition 
 
 A hole or an index outside an array is `undefined` without a lookup while no prototype has indexed keys.
 
+The compact sort with a compiled comparator also stops before a full 1,024-element charge. It checks room for the snapshot before the first callback. Its two arrays of 16-bit indices together use four bytes per element on the native stack.
+
+On numeric paths, a two-argument call to the original `Math.min` or `Math.max` selects between two small integers in their tagged representation. Their signed order is also the order of the numbers. A negative zero, a NaN or any other value outside this representation goes through the usual numeric or generic path.
+
 `Math.min` and `Math.max` of up to three numbers, `Math.pow`, `DataView` reads and writes, `pop`, `sort` and lookups in collections run without a frame. So does arithmetic on booleans, which count as 0 and 1. `sort` moves positions of a snapshot in the root area and keeps the order of comparisons of `ibex_try_array_sort_fast`. Comparisons with a string literal compare its bytes, without the string itself. Iterators over packed arrays, sets and maps step without the runtime, and a loop keeps their place in C variables until its next call. Small numbers find their entry in a collection by the hash of the runtime.
 
-A comparison of two numbers or of two short one-byte strings runs in a function that cannot collect, so the caller writes no roots for it.
+A comparison of two numbers or of two short one-byte strings runs in a function that cannot collect, so the caller writes no roots for it. When the right operand is a one-byte literal of length one, an inline string of the same width and length is ordered against the constant byte directly. Other values keep the comparison and coercion paths.
 
 Milliseconds per iteration in ordinary code and in compact code with all of §24, the lowest of 15 runs on an M4 Mac that was also busy with other work:
 
@@ -951,6 +965,8 @@ The range of a result follows from those of its operands, and only one that can 
 
 A list is an array, a string or a typed array whose buffer cannot change its length. What the loop knows of it ends with each call and with each write that can change it, and the next read looks again.
 
+In a `for...of` loop that continues when a row's field differs from a key, [the emitter](../crates/ibex-aot/src/lean_loops.rs) can skip a run of unequal strings. The iterator must already have a stretch of live storage. Each row must have the guarded shape and an own inline data slot. Different lengths or a difference in the first eight one-byte units prove inequality. A possible match, a hole, a getter or a changed shape goes through the original step. The [helper](../crates/ibex-aot/src/lean_calls.h) advances the iterator and charges one backedge for each skipped row, leaving at least one unit of fuel. It returns the last row because a done step leaves that register intact. The field value must be dead at the header.
+
 The kind of a typed array is a guess. The compiler follows constructors, `from`, `of` and methods such as `subarray` through variables, properties, parameters and results, like targets in §24.10, but ignores writes that it does not understand, and the first of two kinds stays. The copy asks for the kind once and keeps a second length, which is zero for any other list. The test of an index against it is the only one before an element. A wrong guess costs one call for each element. A loop with such arrays can have 960 instructions.
 
 A function of up to 240 instructions, of which a third computes, is a copy as a whole. It starts on plain numbers when its arguments are numbers, and only its result becomes a value again. Calls of `Math` functions count as computing, also of those that a variable holds. Each compares its function with the builtin.
@@ -971,7 +987,15 @@ When a call passes known constants or a fresh object literal to a small compiled
 
 ### 24.14 Planned offsets
 
-`lean_layouts.rs` collects property names from object literals and constructor `this` stores across the module to predict the inline slot order of grouped objects with at least three fields when every matching layout agrees with no conflicting layout in the module. Each planned group checks a single `LFront.exact` shape header (`LN_EXACT_HIT`) and reads or writes its predicted slots at constant offsets; mismatches fall back to `ln_planned`, which caches the primary or secondary non-exact `LView` in `LGroup.first` with a precomputed `LView.marked` pointer. A forward may-be-checked analysis (`Fact::May`) lets subsequent accesses skip redundant header reloads when an earlier path already verified the shape. In copied loops (`lean_loops.rs`), planned groups whose intervening operations are pure or bail to the original loop on slow paths (`Loop::exact`) drop all per-access `LN_EXACT` checks and fallback blocks inside the loop body.
+`lean_layouts.rs` collects property names from object literals and constructor `this` stores across the module. To predict inline slots for a group of at least three fields, one layout must cover every name. Any other layout containing at least half of the names must agree on every slot it shares. Thus an unrelated pair of names in a different order can no longer rule out a plan for a five-field group. This affects the guess alone. The runtime still verifies the shape and the actual slots before using a constant offset.
+
+A literal that starts by copying at least three consecutive fields from another object can initialize its prefix in one operation. The source must have the exact planned shape. Before copying raw slots the runtime clears the [private number interval](0031.020-record-number-storage.rfc.md#revised-ownership-boundary). A fresh nursery allocation takes the rest of the slots from the template. Each temporary dies at its store, though one final move can keep the value of the last field. A branch target or a change of order ends the prefix. A guard or allocation miss runs the individual reads and writes, including getters, in source order.
+
+On a mismatch, a planned data read uses `ln_part_read` to find its inline slot, overflow slot or cached value out of line. This keeps those alternatives out of the code for each constant-offset load. Method selection keeps its own lookup.
+
+Each planned group checks a single `LFront.exact` shape header (`LN_EXACT_HIT`) and reads or writes its predicted slots at constant offsets. Mismatches fall back to `ln_planned`, which caches the primary or secondary non-exact `LView` in `LGroup.first` with a precomputed `LView.marked` pointer. A forward may-be-checked analysis (`Fact::May`) lets subsequent accesses skip redundant header reloads when an earlier path already verified the shape. In copied loops (`lean_loops.rs`), planned groups whose intervening operations are pure or bail to the original loop on slow paths (`Loop::exact`) drop all per-access `LN_EXACT` checks and fallback blocks inside the loop body.
+
+A guarded call can return without entering the VM. Carry the possibility of a checked view across it until the object dies or is redefined. Every slow path that can return to this code must restore the view or mark it unknown. This includes implicit conversions in addition. For example, a primitive `String(x)` can keep the view while a following `+ y` invokes a getter or moves the object in a collection.
 
 ### 24.15 Tables of cases
 

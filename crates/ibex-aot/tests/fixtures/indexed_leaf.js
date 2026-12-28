@@ -217,6 +217,26 @@ function batch(view,n) {
     for(let i=0;i<5;i++) print(reduceView(view,n,1,i));
 }
 let view=new Float64Array([2,4,3,1,-1,3,7,-0,NaN,6,2,4]);
+function remainder(view,n,span,left) {
+    let k=1, x=0, y=view[0];
+    while (k<n) {
+        span >>= 1;
+        const v=pick(view,k,x,y);
+        k <<= 1;
+        if (left>=span) { x=v; k++; left-=span; } else { y=v; }
+    }
+    return left;
+}
+function queries(view,n,span) {
+    for (const q of [3,0,-0,1.5,-1,2147483647,2147483648,NaN,Infinity]) {
+        const r=remainder(view,n,span,q);
+        print(r,1/r);
+    }
+}
+queries(view,6,8);
+queries(view,6,-3);
+queries(view,6,7.5);
+queries(view,12,16);
 batch(view,6);
 batch(view,12);
 let realPick=pick, realReduce=reduceView, effects=0;
@@ -224,6 +244,7 @@ pick=function other(a,i,x,y){ ++effects; return x+y; };
 batch(view,6);
 pick=realPick;
 view.buffer.transfer();
+queries(view,6,8);
 batch(view,6);
 reduceView=function raise(){++effects; throw 17;};
 try {batch(view,6);} catch(e) {print(e,effects);}
@@ -245,6 +266,28 @@ function foldBatch(view, origin) {
 }
 let target = new Float64Array(40);
 target[2]=NaN;
+function combine(view,origin,offset,value) {
+    let k=origin+offset;
+    view[k]=value;
+    while (k>1) { k>>=1; view[k]=view[(k<<1)+1]+view[k<<1]; }
+}
+function ordered(view,origin,offset,value) {
+    let k=origin+offset;
+    view[k]=value;
+    while (k>1) { k>>=1; view[k]=view[k<<1]-view[(k<<1)+1]; }
+}
+function updateBoth(view,base) {
+    for (let j=0; j<4; j++) {
+        let value = j === 0 ? -0 : j;
+        combine(view,base,j,value);
+        print(view[1],1/view[2],view[3],view[4]);
+        value = j === 3 ? NaN : 10+j;
+        ordered(view,base,j,value);
+        print(view[1],1/view[2],view[3],view[4]);
+    }
+}
+updateBoth(new Float64Array(16),8);
+updateBoth(new Float64Array(11),8);
 foldBatch(target,33);
 foldBatch(target,0.5);
 foldBatch(new Float64Array(10),8);

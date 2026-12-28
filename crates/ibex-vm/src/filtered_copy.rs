@@ -93,7 +93,11 @@ pub unsafe extern "C" fn ibex_aot_copy_layout(
     {
         return p.layout;
     }
-    let ids = unsafe { core::slice::from_raw_parts(excluded, count as usize) };
+    let ids = if count == 0 {
+        &[]
+    } else {
+        unsafe { core::slice::from_raw_parts(excluded, count as usize) }
+    };
     let Some(layout) = layout(&vm, source, proto, ids) else {
         return 0;
     };

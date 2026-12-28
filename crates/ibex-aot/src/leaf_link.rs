@@ -252,6 +252,8 @@ fn link_driver_inner(
         }
     } else {
         configure_cc_common(&mut cmd, opts);
+        #[cfg(all(target_arch = "aarch64", target_vendor = "apple"))]
+        crate::cc_flags::compact_driver(&mut cmd, opts, driver_c);
     }
     cmd.arg(&safe_c);
     if let Some(ref p) = extra_obj_path {

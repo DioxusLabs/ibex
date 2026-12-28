@@ -2,6 +2,23 @@
 use crate::CompileAotOptions;
 use std::process::Command;
 
+/// Marks the compact part even when the caller emits and links C separately.
+pub(crate) const COMPACT_HEADER: &str = "#define LN_FUNCS ";
+
+#[cfg(target_arch = "aarch64")]
+pub(crate) fn compact_registers(cmd: &mut Command) {
+    cmd.args(["-ffixed-x27", "-ffixed-x28", "-DLN_REGS"]);
+}
+
+/// @ref LLP 0024#243-which-functions-and-modules — a single unit with compact calls can reserve the same pair.
+#[cfg(all(target_arch = "aarch64", target_vendor = "apple"))]
+pub(crate) fn compact_driver(cmd: &mut Command, opts: &CompileAotOptions, source: &str) {
+    if !opts.ubsan && !opts.optimize_size && source.contains(COMPACT_HEADER)
+        && is_apple_clang(opts.cc.as_deref().unwrap_or("clang")) {
+        compact_registers(cmd);
+    }
+}
+
 #[cfg(all(target_arch = "aarch64", target_vendor = "apple"))]
 fn is_apple_clang(cc: &str) -> bool {
     static CLANG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -12,6 +29,33 @@ fn is_apple_clang(cc: &str) -> bool {
             .is_ok_and(|out| out.stdout.starts_with(b"Apple clang"))
     };
     if cc == "clang" { *CLANG.get_or_init(ask) } else { ask() }
+}
+
+/// @ref LLP 0024#243-which-functions-and-modules — order compact blocks from static branch weights.
+#[cfg(all(target_arch = "aarch64", target_vendor = "apple"))]
+pub(crate) fn compact_layout(cmd: &mut Command, opts: &CompileAotOptions) {
+    const FLAGS: [&str; 5] = [
+        "-mllvm", "-enable-ext-tsp-block-placement",
+        "-mllvm", "-ext-tsp-apply-without-profile", "-falign-functions=64",
+    ];
+    let cc = opts.cc.as_deref().unwrap_or("clang");
+    if opts.optimize_size || opts.ubsan || !is_apple_clang(cc) {
+        return;
+    }
+    // LLVM options vary by toolchain. Check actual code generation once
+    // before passing them to a shard. Custom compiler paths are independent.
+    static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let probe = || {
+        Command::new(cc)
+            .args(FLAGS)
+            .args(["-O2", "-x", "c", "-c", "-", "-o", "/dev/null"])
+            .output()
+            .is_ok_and(|o| o.status.success())
+    };
+    let supported = if cc == "clang" { *SUPPORTED.get_or_init(probe) } else { probe() };
+    if supported {
+        cmd.args(FLAGS);
+    }
 }
 
 pub(crate) fn configure_cc_common(cmd: &mut Command, opts: &CompileAotOptions) {

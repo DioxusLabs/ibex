@@ -143,28 +143,20 @@ static uint32_t ibex_aot_append_inline_run(VmState *vm, uint8_t *cage,
     return n;
 }
 
-static uint32_t ibex_aot_append_loop(VmState *vm, CallFrame *fp, uint8_t *cage,
-    uint64_t receiver, const Pic4 *method, uint64_t array, uint64_t cursor,
-    uint32_t skip, uint32_t budget, uint32_t sink, uint32_t upval, IbexAotFn entry) {
-    if (vm->gc_stress || budget < 3u || (receiver & PTAG_MASK) != PTAG_OBJECT ||
-        (array & PTAG_MASK) != PTAG_OBJECT || fp + 1 >= vm->frames_end ||
-        vm->aot_depth >= IBEX_AOT_MAX_DEPTH ||
-        (size_t)(vm->reg_stack_end - (fp->regs + fp->num_regs)) < vm->funcs[sink].num_regs)
-        return 0;
-    double index = u64_to_f64(cursor);
-    if (!(index >= 0.0 && index <= 2147483647.0) || (double)(uint32_t)index != index)
-        return 0;
-    const uint8_t *source = cage + (uint32_t)array;
+/* Both callers have checked the value tags and resolved an own data method.
+ * No frame is needed when compact code has already inlined that method. */
+static uint32_t ibex_aot_append_cells(VmState *vm, uint8_t *cage, uint32_t array,
+    uint32_t start, uint32_t skip, uint32_t budget, uint32_t method_value,
+    uint32_t sink, uint32_t upval, IbexAotFn entry) {
+    if (vm->gc_stress || budget < 3u || start > INT32_MAX) return 0;
+    const uint8_t *source = cage + array;
     uint32_t meta = rd_u32(source);
     if ((meta & (0xffff00ffu | FLAG_ARRAY_HAS_INDEX_PROPS)) != (CELL_ARRAY | (1u << 16)))
         return 0; /* PackedValues without overriding index descriptors. */
-    uint32_t start = (uint32_t)index, length = rd_u32(source + OFF_HDR_EXTRA);
+    uint32_t length = rd_u32(source + OFF_HDR_EXTRA);
     uint32_t storage = rd_u32(source + OFF_ARR_STORAGE);
-    if (!storage || length > INT32_MAX || length <= start + skip || cage[(uint32_t)receiver] != CELL_OBJECT) return 0;
-    uint64_t method_value;
-    if (!inline_pic_get_own_props(cage, (uint32_t)receiver, method, &method_value) ||
-        (method_value & PTAG_MASK) != PTAG_OBJECT) return 0;
-    const uint8_t *closure = cage + (uint32_t)method_value;
+    if (!storage || length > INT32_MAX || length <= start + skip) return 0;
+    const uint8_t *closure = cage + method_value;
     if (*closure != CELL_CLOSURE || (rd_u32(closure) >> 16) <= upval ||
         rd_u32(closure + OFF_HDR_EXTRA) != sink || rd_u32(closure + OFF_CL_MOD_ID) != vm->cur_module_id ||
         !vm->funcs[sink].code || vm->funcs[sink].aot_fn != entry) return 0;
@@ -207,5 +199,23 @@ static uint32_t ibex_aot_append_loop(VmState *vm, CallFrame *fp, uint8_t *cage,
         check_write_barrier(vm, cage, capture, accumulator);
     }
     return i - start;
+}
+
+static uint32_t ibex_aot_append_loop(VmState *vm, CallFrame *fp, uint8_t *cage,
+    uint64_t receiver, const Pic4 *method, uint64_t array, uint64_t cursor,
+    uint32_t skip, uint32_t budget, uint32_t sink, uint32_t upval, IbexAotFn entry) {
+    if ((receiver & PTAG_MASK) != PTAG_OBJECT || cage[(uint32_t)receiver] != CELL_OBJECT ||
+        (array & PTAG_MASK) != PTAG_OBJECT || fp + 1 >= vm->frames_end ||
+        vm->aot_depth >= IBEX_AOT_MAX_DEPTH ||
+        (size_t)(vm->reg_stack_end - (fp->regs + fp->num_regs)) < vm->funcs[sink].num_regs)
+        return 0;
+    double index = u64_to_f64(cursor);
+    if (!(index >= 0.0 && index <= 2147483647.0) || (double)(uint32_t)index != index)
+        return 0;
+    uint64_t method_value;
+    if (!inline_pic_get_own_props(cage, (uint32_t)receiver, method, &method_value) ||
+        (method_value & PTAG_MASK) != PTAG_OBJECT) return 0;
+    return ibex_aot_append_cells(vm, cage, (uint32_t)array, (uint32_t)index, skip,
+        budget, (uint32_t)method_value, sink, upval, entry);
 }
 #endif

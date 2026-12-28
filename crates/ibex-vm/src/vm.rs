@@ -427,12 +427,11 @@ impl Vm {
             assign_cache: caches.assign_cache.as_mut_ptr(),
             array_ctor: HeapPtr32::NULL, array_ctor_slot: u32::MAX,
             bound_fn_fast: core::ptr::null(), num_bound_fn_fast: 0, set_add_slot: 0, join_active: 0, nursery_epoch_refs: 0,
-            c_microtasks: c_microtasks.as_mut_ptr(), c_microtasks_len: 0, c_microtasks_cap: c_mt_cap,
+            c_microtasks: c_microtasks.as_mut_ptr(), c_microtasks_len: 0, c_microtasks_cap: c_mt_cap, c_microtasks_head: 0,
             proxy_set_shapes: [0; 4], proxy_set_slots: [0; 4], rest_cache: caches.rest_cache.as_mut_ptr(), gen_proto_cache: caches.gen_proto_cache.as_mut_ptr(), instanceof_cache: caches.instanceof_cache.as_ptr(),
             map_proto_shape: 0, map_set_slot: 0, iter_proto_clean_epoch: 0,
             ta_subarray_clean_epoch: 0,
             uint8_array_proto: HeapPtr32::NULL, int32_array_proto: HeapPtr32::NULL, float64_array_proto: HeapPtr32::NULL,
-            #[cfg(feature = "host-async-context")]
             async_context_flags: 0,
             #[cfg(ibex_direct_dispatch)]
             dispatch_window: [0; 3],
@@ -440,6 +439,7 @@ impl Vm {
             fast_ext_ctx: core::ptr::null_mut(),
             fast_ext_guards: 0,
             fast_ext_mod_id: u32::MAX,
+            str_append_tips: [crate::abi::StrAppendTip { base: core::ptr::null_mut(), ext_id: u32::MAX, ept_handle: 0, used: 0, cap: 0 }; 12],
             #[cfg(feature = "ssa-abi")]
             aot_edit_rows: core::ptr::null(),
             #[cfg(ibex_relative_getter)]

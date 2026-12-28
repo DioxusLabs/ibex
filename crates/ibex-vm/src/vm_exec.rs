@@ -365,9 +365,7 @@ impl Vm {
             } else {
                 self.settle_fuel_slice();
             }
-            if self.state.str_append_ext_id != u32::MAX {
-                crate::pic_cache::flush_str_append_tip(self);
-            }
+            crate::pic_cache::flush_str_append_tip(self);
             self.heap.nursery_ptr = self.state.nursery_ptr;
             self.roots.active_frames = 0;
             self.state.entry_fp = core::ptr::null_mut();

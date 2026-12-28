@@ -16,6 +16,10 @@ fn indexed_leaf_guards_callee_and_preserves_fuel() {
     assert!(code.contains("_largest + 1u >= _len"));
     assert!(code.contains("static inline int ibex_aot_read_"));
     assert!(code.contains("static inline int ibex_aot_write_"));
+    assert!(code.contains("_index == _last_index"));
+    assert_eq!(code.matches("_index = _last_index ^ 1u").count(), 1);
+    assert!(code.contains("_data = data; uint32_t _len = len;"));
+    assert!(code.contains("double _rem = u64_to_f64("));
     assert!(code.contains("if (_ic >= _bound)"));
     assert!(code.contains("if ((uint64_t)_key >= _len) break;"));
     assert!(code.contains("_right >>= 1u;"));

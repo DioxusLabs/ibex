@@ -117,8 +117,8 @@ static void ln_forget(uint32_t at) {
     else ln_rare[at - LN_PROPS - LN_PUTS].tag = 0;
 }
 LN_NI void ln_forget_forms(void);
-/* How many times that has happened. */
-static uint32_t ln_age;
+/* How many times that has happened, and which module owns this unit. */
+static uint32_t ln_age, ln_owner_mod = UINT32_MAX;
 /* A prototype has changed, or the collector has moved old objects. */
 static void ln_flush(void) {
     LGuard *g = ln_held;
@@ -130,8 +130,12 @@ static void ln_flush(void) {
     if (n > LN_LOG) for (n = 0; n < LN_PROPS + LN_PUTS + LN_RARE; n++) ln_forget(n);
     else while (n != 0) ln_forget(ln_log[--n]);
 }
-/* What owns the root area. The runtime calls `flush`. */
-static const struct { void (*flush)(void); } ln_unit = { ln_flush };
+static int32_t ln_drain(VmState *vm, CallFrame *base_fp, uint64_t *base_regs, const uint32_t *rust_mt_len, const uint8_t *pause_flag, const uint8_t *ovf_flag);
+/* What owns the root area. The runtime calls `flush` and `drain`. */
+static const struct {
+    void (*flush)(void);
+    int32_t (*drain)(VmState *vm, CallFrame *base_fp, uint64_t *base_regs, const uint32_t *rust_mt_len, const uint8_t *pause_flag, const uint8_t *ovf_flag);
+} ln_unit = { ln_flush, ln_drain };
 /* `flat` is 1 when all calls can pass the further arguments on the stack. Above that bit it holds the place in
  * `ln_passes` of a function that only passes on a value: what it has, or the property `key` of that. */
 typedef struct { LFn fn; uint16_t params, flags, rest, flat; } LEntry;
@@ -769,7 +773,7 @@ typedef struct { const uint16_t *name; const uint8_t *slot; uint32_t count; } LP
  * SV_NULL when a prototype has another one. All views are in `ln_arena`. A look tries the one in `head`, and `way` holds
  * the place of the last one for some bits of the key. */
 typedef struct { uint64_t exact; LView *first; } LFront;
-typedef struct LGroup { LFront *head; LView *first; const uint64_t *atom; LPlaces plan; uint32_t fields; uint16_t way[16]; LVote vote; LGuard turn; } LGroup;
+typedef struct LGroup { LFront *head; LView *first; const uint64_t *atom; LPlaces plan; uint32_t fields; uint16_t way[32]; LVote vote; LGuard turn; } LGroup;
 #define LN_STORE UINT64_C(0x80000000)
 #define LN_GETTER (UINT64_C(1) << 63)
 #define LN_PART(w, k) (((LPart *)((w) + 1))[k])
@@ -785,7 +789,7 @@ typedef struct { _Alignas(16) uint64_t word[2]; } LPlace;
 static LPlace ln_arena[LN_ARENA];
 /* The first view stays empty. */
 static uint32_t ln_used = (sizeof(LView) + 15u) / 16u;
-#define LN_WAY(in, key) ((in)->way[(key) >> 32 & 15u])
+#define LN_WAY(in, key) ((in)->way[(key) >> 32 & 31u])
 LN_IN void ln_part_is(LView *w, uint32_t k, const LProp *p) {
     LN_PART(w, k) = (LPart){ p->off, (p->off & LN_FAR) ? SV_EMPTY : p->val };
     if (p->off == 0) ln_hold(&w->g);
@@ -890,7 +894,12 @@ LN_LEAF_STORE LView *ln_seek(uint32_t o, LGroup *in, uint64_t key) { LN_VM; retu
 LN_IN LView *ln_look(VmState *vm, const uint8_t *cage, uint32_t o, const LFront *head, LGroup *in) {
     uint64_t key = LN_KEY(o);
     LView *w = head->first;
-    return LIKELY(key == w->g.key) ? w : ln_seek(o, in, key);
+    if (LIKELY(key == w->g.key)) return w;
+    if (LIKELY((uint8_t)key == CELL_OBJECT) && LIKELY(in->turn.left != 0)) {
+        w = (LView *)&ln_arena[LN_WAY(in, key)];
+        if (LIKELY(w->g.key == key)) { in->turn.left--; return w; }
+    }
+    return ln_seek(o, in, key);
 }
 LN_LEAF_STORE LView *ln_again(uint32_t o, LGroup *in) { LN_VM; return ln_look(vm, cage, o, in->head, in); }
 /* The same for a group with planned fields. An exact view that `g` holds still is one while the object has its shape. */
@@ -950,6 +959,17 @@ LN_LEAF_STORE uint32_t ln_part_miss(uint32_t o, LView *w, uint32_t field) {
     LN_VM;
     uint32_t v = ln_resolve_in(vm, cage, o, w->of, LN_PART(w, field >> 16).val);
     return LIKELY(v != SV_EMPTY) ? v : ln_peek_in(o, w, field);
+}
+/* Keep all three slot locations out of the caller when it already has a fixed offset. */
+LN_LEAF_STORE uint32_t ln_part_read(uint32_t o, LView *w, uint32_t field) {
+    LN_VM;
+    LPart p = LN_PART(w, field >> 16);
+    if ((int32_t)p.off > 0) return ln_slot(LN_CELL(o), p.off);
+    if (p.off != 0) {
+        uint32_t v = ln_ov_cell(cage, LN_CELL(o), p.off);
+        if (v != SV_EMPTY) return v;
+    }
+    return ln_special(p.val) ? ln_part_miss(o, w, field) : p.val;
 }
 LN_LEAF_STORE uint32_t ln_part_miss_method(uint32_t o, LView *w, uint32_t field) {
     LN_VM;
@@ -1025,10 +1045,26 @@ LN_COLD uint32_t ln_own_slot(LRoot *top, uint32_t o, uint32_t slot, uint32_t v) 
     ENTER(); (void)ibex_slow_put_own_slot(vm, UNP(o), slot, UNP(v)); return ln_ret(vm, ETAG_UNDEFINED);
 }
 
+/* @ref LLP 0024#242-property-access — only a slow path with all live values in roots can move the nursery. */
+extern void ibex_aot_settle(VmState *vm) IBEX_COLD;
+LN_IN uint32_t ln_try_settle(LRoot *top) {
+    LN_VM;
+    if (ln_unsettled <= 4096u) return SV_UNDEFINED;
+    ENTER();
+    ln_unsettled = 0;
+    ibex_aot_settle(vm);
+    return vm->status == DISPATCH_OK ? SV_UNDEFINED : SV_EMPTY;
+}
+
 /* The site knows where in the cage the variable is while the global object keeps its shape. */
 LN_IN uint32_t ln_global(VmState *vm, const uint8_t *cage, const LSite *c) { return LIKELY((LH(vm->global_obj) & LMASK) == c->g.key) ? LF(c->off) : SV_EMPTY; }
 LN_COLD uint32_t ln_gget(LRoot *top, LSite *c) {
     LN_VM;
+    /* A young global forces each read back here. Collect before taking any addresses from it. */
+    if (ln_young(vm, vm->global_obj) && !vm->gc_stress) {
+        ln_unsettled++;
+        if (ln_try_settle(top) == SV_EMPTY) return SV_EMPTY;
+    }
     uint32_t g = vm->global_obj, shape = (uint32_t)(LH(g) >> 32), far = LF(g + 8u);
     /* `next` is that shape, and `val` the place in the object or, with LN_FAR, behind it. */
     if (c->next == shape) {
