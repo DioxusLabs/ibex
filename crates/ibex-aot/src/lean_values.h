@@ -40,7 +40,9 @@ LN_IN const LWide *ln_second(const uint8_t *cage, const ByValEntry *t, uint64_t 
     uint32_t key = (uint32_t)(e->v >> 32);
     if (e->v == LN_WHO(h, k)) return e;
     if ((uint32_t)e->v == h >> 32 && key - 1u < 0x7fffffffu && ln_alike(cage, key, k - STAG_STRING) == 1u) return e;
-    return e[2].v == LN_WHO(h, k) ? e + 2 : NULL;
+    if (e[2].v == LN_WHO(h, k)) return e + 2;
+    uint32_t key2 = (uint32_t)(e[2].v >> 32);
+    return (uint32_t)e[2].v == h >> 32 && key2 - 1u < 0x7fffffffu && ln_alike(cage, key2, k - STAG_STRING) == 1u ? e + 2 : NULL;
 }
 LN_LEAF const LWide *ln_third(const ByValEntry *t, uint64_t h, uint32_t k) { LN_VM; return (const LWide *)(const void *)inline_by_val_lookup_2way(vm, cage, t, (uint32_t)(h >> 32), k - STAG_STRING); }
 /* What an entry tells about its key in `o`: the value, whether there is one, or whether `o` itself has it. SV_EMPTY when
@@ -74,10 +76,13 @@ LN_IN uint32_t ln_tells(const uint8_t *cage, uint32_t o, uint64_t what, int ask)
         LN_VM; \
         if (UNLIKELY(TAG(k) != STAG_STRING)) return other; \
         if (UNLIKELY(TAG(o) != 0) || UNLIKELY((uint8_t)LH(o) != CELL_OBJECT)) return SV_EMPTY; \
-        uint64_t h = LH(o); \
+        uint64_t h = LH(o), who = LN_WHO(h, k); \
         const LWide *e = ln_first(cage, vm->by_val_get, h, k); \
+        if (UNLIKELY(e->v != who)) { \
+            if (LIKELY(e[2].v == who)) e += 2; \
+            else return name##_second(o, k); \
+        } \
         uint32_t slot = (uint32_t)e[1].v - ((uint32_t)PIC_OWN_INLINE << 24); \
-        if (UNLIKELY(e->v != LN_WHO(h, k))) return name##_second(o, k); \
         return (ask) == LN_GET && LIKELY(slot < (uint32_t)h >> 16) ? LF(o + OFF_OBJ_SLOTS + slot * 4u) : ln_tells(cage, o, e[1].v, ask); \
     }
 LN_COLD uint32_t ln_gbv_slow(LRoot *top, uint32_t o, uint32_t k) {
@@ -279,7 +284,17 @@ LN_LEAF_STORE uint32_t ln_extend_far(uint32_t o, uint32_t v) {
     uint64_t h = LH(o);
     uint32_t n = (uint32_t)(h >> 32), st = LF(o + OFF_ARR_STORAGE), to;
     if (UNLIKELY(n >= (1u << 28) - 256u)) return SV_EMPTY;
-    if (UNLIKELY((h & (UINT64_C(0xffff00ff) | FLAG_FROZEN | FLAG_ARRAY_HAS_INDEX_PROPS)) != (CELL_ARRAY | (1u << 16)))) return ln_extend_numbers(o, v);
+    if ((h & (UINT64_C(0xffff00ff) | FLAG_FROZEN | FLAG_ARRAY_HAS_INDEX_PROPS)) != (CELL_ARRAY | (1u << 16))) {
+        double d;
+        if (LIKELY((h & (UINT64_C(0xffff00ff) | FLAG_FROZEN | FLAG_ARRAY_HAS_INDEX_PROPS)) == CELL_ARRAY)
+            && LIKELY((uint8_t)LH(st) == CELL_DOUBLE_ARRAY) && LIKELY(n < LH(st) >> 32) && LIKELY(ln_f64(cage, v, &d))) {
+            LW(st + 16u + n * 8u) = f64_to_u64(d);
+            LF(st + OFF_SVA_LEN) = n + 1u;
+            LH(o) = h + (UINT64_C(1) << 32);
+            return SMI(n + 1u);
+        }
+        return ln_extend_numbers(o, v);
+    }
     if (TAG(v) == STAG_BOXED_DOUBLE && n <= 8u && n < LH(st) >> 33 && ln_young(vm, st) && (to = ln_extend_double(o, v)) != SV_EMPTY) return to;
     if (n >= LH(st) >> 32) { if ((st = ln_roomier(vm, o, st, n, 4u, CELL_SV_ARRAY)) == 0) return SV_EMPTY; }
     else if (UNLIKELY(!ln_takes(vm, st, LH(st), v))) return SV_EMPTY;
@@ -304,6 +319,19 @@ LN_IN uint32_t ln_extend(VmState *vm, uint32_t o, uint32_t v) {
 LN_LEAF_STORE uint32_t lq_extend(uint32_t o, uint32_t v) {
     LN_VM;
     return LIKELY(LF(o + OFF_ARR_PROPS) == 0) ? ln_extend(vm, o, v) : SV_EMPTY;
+}
+LN_IN uint32_t ln_extend_lit(VmState *vm, uint32_t o, uint32_t v) {
+    uint8_t *cage = LN_CAGE;
+    uint64_t h = LH(o);
+    uint32_t n = (uint32_t)(h >> 32), st = LF(o + OFF_ARR_STORAGE);
+    if (LIKELY(LF(o + OFF_ARR_PROPS) == 0) && LIKELY((h & (UINT64_C(0xf8000000ffff00ff) | FLAG_FROZEN | FLAG_ARRAY_HAS_INDEX_PROPS)) == (CELL_ARRAY | (1u << 16)))
+        && LIKELY(n < LH(st) >> 32) && LIKELY(TAG(v) != STAG_BOXED_DOUBLE) && LIKELY(ln_takes(vm, st, LH(st), v))) {
+        LF(st + OFF_SVA_SLOTS + n * 4u) = v;
+        LF(st + OFF_SVA_LEN) = n + 1u;
+        LH(o) = h + (UINT64_C(1) << 32);
+        return SMI(n + 1u);
+    }
+    return lq_extend(o, v);
 }
 /* The store to an inline slot that an entry for a string key tells, else 0. A definition takes an own property only when
  * the bits in `sure` say that it can. */
@@ -368,10 +396,9 @@ LN_LEAF_STORE int ln_set_number(uint32_t o, uint32_t k, uint32_t v) {
     double d;
     return ln_f64(cage, v, &d) && ln_put_number(o, k, d);
 }
-LN_LEAF_STORE int ln_set_view(uint32_t o, uint32_t k, uint32_t v) {
-    LN_VM;
+LN_IN int ln_set_view(VmState *vm, uint32_t o, uint64_t h, uint32_t k, uint32_t v) {
     uint32_t kind, w = v >> 3;
-    uint8_t *p = ln_view(vm, o, LH(o), k >> 3, &kind, 1);
+    uint8_t *p = ln_view(vm, o, h, k >> 3, &kind, 1);
     if (UNLIKELY(p == NULL) || UNLIKELY(kind > 6u) || kind == 2u || UNLIKELY(TAG(v) != STAG_SMI)) return ln_set_number(o, k, v);
     if (kind < 2u) *p = (uint8_t)w;
     else if (kind < 5u) memcpy(p, &w, 2);
@@ -397,7 +424,7 @@ LN_LEAF_STORE int lq_set(uint32_t o, uint32_t k, uint32_t v) {
     if (UNLIKELY(TAG(o) != 0)) return 0;
     uint64_t h = LH(o);
     if (LIKELY((k & 0x80000007u) == STAG_SMI)) {
-        if ((uint8_t)h == CELL_TYPED_ARRAY) return ln_set_view(o, k, v);
+        if ((uint8_t)h == CELL_TYPED_ARRAY) return ln_set_view(vm, o, h, k, v);
         if (UNLIKELY(((uint32_t)h & (0xffffu & ~(uint32_t)FLAG_REMEMBERED)) != CELL_ARRAY)) return (h & (0xffu | FLAG_FROZEN)) == CELL_OBJECT ? ln_set_index(o, k, v) : 0;
         if (UNLIKELY(((uint32_t)h >> 16) - 1u >= 2u)) return ln_set_number(o, k, v);
         /* Free room holds SV_EMPTY, and the cell 0, which stands for no storage, has none. */
@@ -448,10 +475,22 @@ LN_COLD uint32_t ln_push(LRoot *top, uint32_t o, uint32_t v) {
     ln_announce(vm, o, v);
     return lq_extend(o, v) != SV_EMPTY ? SV_UNDEFINED : ln_push_slow(top, o, v);
 }
+LN_LEAF uint32_t lq_ta_len(uint32_t o) {
+    LN_VM;
+    uint64_t h = LH(o);
+    uint32_t ab = LF(o + OFF_TA_BUFFER), ta_h = LF(o + OFF_TA_EPT), w1 = (uint32_t)(h >> 32);
+    if (UNLIKELY(h & FLAG_TA_AUTO_LEN) || UNLIKELY(w1 >= (1u << 28)) || UNLIKELY(ab == 0) || UNLIKELY(LF(o + OFF_TA_PROPS) != 0)
+        || UNLIKELY((LH(ab) & (0xffu | FLAG_AB_RESIZABLE)) != CELL_ARRAY_BUFFER) || UNLIKELY(LF(ab + OFF_AB_EPT) != ta_h)
+        || UNLIKELY(ta_h - 1u >= EPT_ARENA_BIT - 1u) || UNLIKELY((uint8_t)vm->ept_entries[ta_h & EPT_INDEX_MASK].tag_flags != EPT_KIND_BUFFER)) return SV_EMPTY;
+    return SMI(w1);
+}
 LN_IN uint32_t ln_len(const uint8_t *cage, uint32_t o) {
     uint64_t h;
     /* One test tells that it is an array and that its length is a small integer. No kind of elements reaches bit 29. */
-    if (LIKELY(TAG(o) == 0)) return LIKELY(((h = LH(o)) & UINT64_C(0xf0000000000000ff)) == CELL_ARRAY) ? (uint32_t)(h >> 29) | STAG_SMI : SV_EMPTY;
+    if (LIKELY(TAG(o) == 0)) {
+        if (LIKELY(((h = LH(o)) & UINT64_C(0xf0000000000000ff)) == CELL_ARRAY)) return (uint32_t)(h >> 29) | STAG_SMI;
+        return (uint8_t)h == CELL_TYPED_ARRAY ? lq_ta_len(o) : SV_EMPTY;
+    }
     return LIKELY(TAG(o) == STAG_STRING) && LIKELY((h = LH(o - STAG_STRING)) >> 60 == 0) ? SMI(h >> 32) : SV_EMPTY;
 }
 /* `o.length = v` for an array that does not grow. */
@@ -608,13 +647,73 @@ LN_IN uint32_t ln_concat_bytes(VmState *vm, uint32_t a, const uint8_t *src, uint
     LW(p + 8u) = (uint64_t)vm->str_append_ext_id << 32; LW(p + 16u) = vm->str_append_ept_handle; LW(p + 24u) = used;
     return p | STAG_STRING;
 }
+/* Promote a saved external-string append tip to primary when recursive builders interleave. */
+LN_IN int ln_swap_append_tip(VmState *vm, uint32_t ext_id) {
+    for (uint32_t i = 0; i < 12u; i++) {
+        if (vm->str_append_tips[i].ext_id == ext_id) {
+            StrAppendTip old = { vm->str_append_base, vm->str_append_ext_id, vm->str_append_ept_handle, vm->str_append_used, vm->str_append_cap };
+            StrAppendTip hit = vm->str_append_tips[i];
+            vm->str_append_base = hit.base; vm->str_append_ext_id = hit.ext_id; vm->str_append_ept_handle = hit.ept_handle; vm->str_append_used = hit.used; vm->str_append_cap = hit.cap;
+            vm->str_append_tips[i] = old;
+            return 1;
+        }
+    }
+    return 0;
+}
+/* Append `n` one-byte units from `src` to string `a` (inline up to 256B, or 2048B with bounded history,
+ * or onto the active `str_append` buffer). Caller checks `src` does not alias `a`'s external buffer. */
+LN_IN uint32_t ln_concat_buf(VmState *vm, uint32_t a, const uint8_t *src, uint32_t n) {
+    uint8_t *cage = LN_CAGE;
+    uint32_t ma = (uint32_t)LH(a), m = (uint32_t)(LH(a) >> 32), p;
+    if ((ma & (0xffu | FLAG_TWO_BYTE)) == CELL_STRING_INLINE) {
+        uint32_t tot = m + n, hist = 0;
+        if (tot > 256u) {
+            if (tot > 2016u || (m >= 256u && (ma >> 16) >= 4u)) return SV_EMPTY;
+            if (m >= 256u) hist = ((ma >> 16) + 1u) << 16;
+        }
+        if (m > vm->cage_size - OFF_STR_INLINE_DATA || a > vm->cage_size - OFF_STR_INLINE_DATA - m
+            || (p = ln_bump(vm, (OFF_STR_INLINE_DATA + tot + 7u) & ~7u)) == 0) return SV_EMPTY;
+        LH(p) = CELL_STRING_INLINE | hist | ((uint64_t)tot << 32); LW(p + 8u) = (uint64_t)tot << 32;
+        ibex_append_bytes(cage + p + OFF_STR_INLINE_DATA, cage + a + OFF_STR_INLINE_DATA, m);
+        ibex_append_bytes(cage + p + OFF_STR_INLINE_DATA + m, src, n);
+        return p | STAG_STRING;
+    }
+    uint32_t a_ext = LF(a + OFF_STR_EXT_EXT_ID), wide = (ma & FLAG_TWO_BYTE) != 0;
+    if ((ma & (0xffu | FLAG_EXTERNAL | FLAG_COW | FLAG_HOST_ARENA)) != (CELL_STRING_EXT | FLAG_EXTERNAL)) return SV_EMPTY;
+    if (UNLIKELY(a_ext != vm->str_append_ext_id) && !ln_swap_append_tip(vm, a_ext)) return SV_EMPTY;
+    uint32_t used = vm->str_append_used;
+    if (vm->str_append_base == NULL || LF(a + OFF_STR_EXT_EPT) != vm->str_append_ept_handle || LF(a + OFF_STR_EXT_BYTE_LEN) != used
+        || m << wide != used || used > vm->str_append_cap || n > (vm->str_append_cap - used) >> wide || used + (n << wide) > 0x3fffffffu || (p = ln_bump(vm, 32u)) == 0) return SV_EMPTY;
+    if (!wide) ibex_append_bytes(vm->str_append_base + used, src, n);
+    else ln_widen(vm->str_append_base + used, src, n);
+    vm->str_append_used = used += n << wide;
+    LH(p) = CELL_STRING_EXT | FLAG_EXTERNAL | (ma & FLAG_TWO_BYTE) | ((uint64_t)(m + n) << 32);
+    LW(p + 8u) = (uint64_t)vm->str_append_ext_id << 32; LW(p + 16u) = vm->str_append_ept_handle; LW(p + 24u) = used;
+    return p | STAG_STRING;
+}
 LN_IN uint32_t ln_concat(VmState *vm, uint32_t a, uint32_t b) {
     const uint8_t *cage = LN_CAGE;
     a -= STAG_STRING; b -= STAG_STRING;
     if (LH(a) >> 32 == 0) return b | STAG_STRING;
     if (LH(b) >> 32 == 0) return a | STAG_STRING;
-    if ((LH(b) & (0xffu | FLAG_TWO_BYTE)) != CELL_STRING_INLINE || b > vm->cage_size - 32u) return SV_EMPTY;
-    return ln_concat_bytes(vm, a, cage + b + OFF_STR_INLINE_DATA, (uint32_t)(LH(b) >> 32));
+    uint32_t mb = (uint32_t)LH(b);
+    if (LIKELY((mb & (0xffu | FLAG_TWO_BYTE)) == CELL_STRING_INLINE)) {
+        uint32_t n = (uint32_t)(LH(b) >> 32);
+        if (UNLIKELY(n > vm->cage_size - OFF_STR_INLINE_DATA || b > vm->cage_size - OFF_STR_INLINE_DATA - n)) return SV_EMPTY;
+        return ln_concat_buf(vm, a, cage + b + OFF_STR_INLINE_DATA, n);
+    }
+    if (mb & FLAG_TWO_BYTE) return SV_EMPTY;
+    const uint8_t *db; uint32_t ub, bb;
+    if (!str_raw_view(vm, cage, cage + b, mb, &db, &ub, &bb)) return SV_EMPTY;
+    if ((uint8_t)LH(a) == CELL_STRING_EXT) {
+        uint32_t a_ext = LF(a + OFF_STR_EXT_EXT_ID);
+        if ((mb & 0xffu) == CELL_STRING_EXT && LF(b + OFF_STR_EXT_EXT_ID) == a_ext) return SV_EMPTY;
+        if ((mb & 0xffu) == CELL_STRING_SLICE) {
+            uint32_t par = LF(b + 20u);
+            if (par == 0 || ((uint8_t)LH(par) == CELL_STRING_EXT && LF(par + OFF_STR_EXT_EXT_ID) == a_ext)) return SV_EMPTY;
+        }
+    }
+    return ln_concat_buf(vm, a, db, ub);
 }
 /* A string and up to eight digits, in one store that the copy can read back at once. */
 LN_IN uint32_t ln_concat_int(VmState *vm, uint32_t a, uint32_t i) {
@@ -695,6 +794,29 @@ LN_LEAF_STORE uint32_t ln_add_far(uint32_t a, uint32_t b) {
     if (TAG(a) == STAG_STRING) return TAG(b) == STAG_STRING ? ln_concat(vm, a, b) : (b & 0x80000007u) == STAG_SMI ? ln_concat_int(vm, a, b >> 3) : SV_EMPTY;
     return ln_f64(cage, a, &x) && ln_f64(cage, b, &y) ? ln_small(vm, x + y) : SV_EMPTY;
 }
+LN_LEAF_STORE uint32_t ln_smi_str(uint32_t v) {
+    LN_VM;
+    int32_t s = (int32_t)v >> 3;
+    uint32_t neg = s < 0, u = neg ? (uint32_t)(-s) : (uint32_t)s, n = 0;
+    if (!neg && u < 10u && vm->ascii_chars['0' + u] != 0) return vm->ascii_chars['0' + u] | STAG_STRING;
+    if (UNLIKELY(u > 99999999u)) return SV_EMPTY;
+    uint64_t d = 0;
+    do { d = d << 8 | ('0' + u % 10u); u /= 10u; n++; } while (u != 0);
+    uint32_t len = n + neg, p = ln_bump(vm, (OFF_STR_INLINE_DATA + len + 7u) & ~7u);
+    if (UNLIKELY(p == 0)) return SV_EMPTY;
+    uint8_t buf[16];
+    buf[0] = '-';
+    memcpy(buf + neg, &d, 8);
+    LH(p) = CELL_STRING_INLINE | ((uint64_t)len << 32); LW(p + 8u) = (uint64_t)len << 32;
+    memcpy(cage + p + OFF_STR_INLINE_DATA, buf, 8);
+    if (len > 8u) cage[p + OFF_STR_INLINE_DATA + 8u] = buf[8];
+    return p | STAG_STRING;
+}
+LN_IN uint32_t ln_str_ctor(VmState *vm, uint32_t x) {
+    (void)vm;
+    if (LIKELY(TAG(x) == STAG_STRING)) return x;
+    return LIKELY(TAG(x) == STAG_SMI) ? ln_smi_str(x) : SV_EMPTY;
+}
 /* `a` with up to eight digits behind it. */
 LN_LEAF_STORE uint32_t ln_add_int(uint32_t a, uint32_t b) {
     LN_VM;
@@ -702,8 +824,11 @@ LN_LEAF_STORE uint32_t ln_add_int(uint32_t a, uint32_t b) {
     uint64_t digits = 0;
     if (UNLIKELY((LH(s) & (0xffu | FLAG_TWO_BYTE)) != CELL_STRING_INLINE) || UNLIKELY(m - 1u >= 64u) || UNLIKELY(i > 99999999u) || UNLIKELY(s > vm->cage_size - 80u)
         || UNLIKELY(p + 128u > vm->nursery_end) || (LN_STRESS && vm->gc_stress)) return ln_add_far(a, b);
-    do { digits = digits << 8 | ('0' + i % 10u); i /= 10u; n++; } while (i != 0);
-    memcpy(cage + p + OFF_STR_INLINE_DATA, cage + s + OFF_STR_INLINE_DATA, 64);
+    if (LIKELY(i < 10u)) { digits = '0' + i; n = 1u; }
+    else if (LIKELY(i < 100u)) { uint32_t q = i / 10u; digits = ('0' + q) | ((uint64_t)('0' + i - q * 10u) << 8); n = 2u; }
+    else { do { digits = digits << 8 | ('0' + i % 10u); i /= 10u; n++; } while (i != 0); }
+    if (LIKELY(m <= 16u)) memcpy(cage + p + OFF_STR_INLINE_DATA, cage + s + OFF_STR_INLINE_DATA, 16);
+    else memcpy(cage + p + OFF_STR_INLINE_DATA, cage + s + OFF_STR_INLINE_DATA, 64);
     memcpy(cage + p + OFF_STR_INLINE_DATA + m, &digits, 8);
     LH(p) = CELL_STRING_INLINE | ((uint64_t)(m + n) << 32); LW(p + 8u) = (uint64_t)(m + n) << 32;
     vm->nursery_ptr = p + ((OFF_STR_INLINE_DATA + m + n + 7u) & ~7u);
@@ -717,25 +842,48 @@ LN_LEAF_STORE uint32_t lq_add(uint32_t a, uint32_t b) {
     if (UNLIKELY(TAG(s | t) != 0)) return TAG(s) == 0 && LIKELY((b & 0x80000007u) == STAG_SMI) ? ln_add_int(a, b) : ln_add_far(a, b);
     uint64_t hs = LH(s), ht = LH(t);
     uint32_t m = (uint32_t)(hs >> 32), n = (uint32_t)(ht >> 32);
-    if (UNLIKELY((ht & (0xffu | FLAG_TWO_BYTE)) != CELL_STRING_INLINE) || UNLIKELY(n - 1u >= 32u) || UNLIKELY(t > vm->cage_size - 48u) || UNLIKELY(p + 128u > vm->nursery_end)
-        || (LN_STRESS && vm->gc_stress)) return ln_add_far(a, b);
+    if (UNLIKELY(m == 0)) return b;
+    if (UNLIKELY(n == 0)) return a;
+    if (UNLIKELY((ht & (0xffu | FLAG_TWO_BYTE)) != CELL_STRING_INLINE) || UNLIKELY(n > 2016u) || UNLIKELY(t > vm->cage_size - OFF_STR_INLINE_DATA - n) || (LN_STRESS && vm->gc_stress)) return ln_add_far(a, b);
     if ((hs & (0xffu | FLAG_TWO_BYTE)) != CELL_STRING_INLINE) {
-        uint32_t used = vm->str_append_used, id = vm->str_append_ext_id, handle = vm->str_append_ept_handle;
-        if (UNLIKELY(hs != (CELL_STRING_EXT | FLAG_EXTERNAL | (uint64_t)used << 32)) || UNLIKELY(LF(s + OFF_STR_EXT_EXT_ID) != id) || UNLIKELY(LF(s + OFF_STR_EXT_EPT) != handle)
-            || UNLIKELY(used >= 0x3fffff00u) || UNLIKELY(used + 32u > vm->str_append_cap)) return ln_add_far(a, b);
-        memcpy(vm->str_append_base + used, cage + t + OFF_STR_INLINE_DATA, 32);
+        if (UNLIKELY((hs & (0xffu | FLAG_EXTERNAL | FLAG_TWO_BYTE)) != (CELL_STRING_EXT | FLAG_EXTERNAL))) return ln_add_far(a, b);
+        uint32_t a_ext = LF(s + OFF_STR_EXT_EXT_ID);
+        if (UNLIKELY(a_ext != vm->str_append_ext_id) && !ln_swap_append_tip(vm, a_ext)) return ln_add_far(a, b);
+        uint32_t used = vm->str_append_used, handle = vm->str_append_ept_handle;
+        if (UNLIKELY(hs != (CELL_STRING_EXT | FLAG_EXTERNAL | (uint64_t)used << 32)) || UNLIKELY(LF(s + OFF_STR_EXT_EPT) != handle)
+            || UNLIKELY(used >= 0x3fffff00u) || UNLIKELY(n > vm->str_append_cap - used) || UNLIKELY(p + 32u > vm->nursery_end)) return ln_add_far(a, b);
+        if (LIKELY(n <= 32u) && LIKELY(t <= vm->cage_size - 48u) && LIKELY(used + 32u <= vm->str_append_cap)) memcpy(vm->str_append_base + used, cage + t + OFF_STR_INLINE_DATA, 32);
+        else ibex_append_bytes(vm->str_append_base + used, cage + t + OFF_STR_INLINE_DATA, n);
         used += n;
         vm->str_append_used = used; vm->nursery_ptr = p + 32u;
         LH(p) = CELL_STRING_EXT | FLAG_EXTERNAL | ((uint64_t)used << 32);
-        LW(p + 8u) = (uint64_t)id << 32; LW(p + 16u) = handle; LW(p + 24u) = used;
+        LW(p + 8u) = (uint64_t)a_ext << 32; LW(p + 16u) = handle; LW(p + 24u) = used;
         return p | STAG_STRING;
     }
-    if (UNLIKELY(m - 1u >= 64u) || UNLIKELY(s > vm->cage_size - 80u)) return ln_add_far(a, b);
-    memcpy(cage + p + OFF_STR_INLINE_DATA, cage + s + OFF_STR_INLINE_DATA, 64);
-    memcpy(cage + p + OFF_STR_INLINE_DATA + m, cage + t + OFF_STR_INLINE_DATA, 32);
-    LH(p) = CELL_STRING_INLINE | ((uint64_t)(m + n) << 32); LW(p + 8u) = (uint64_t)(m + n) << 32;
-    vm->nursery_ptr = p + ((OFF_STR_INLINE_DATA + m + n + 7u) & ~7u);
-    return p | STAG_STRING;
+    if (LIKELY(m <= 16u) && LIKELY(n <= 16u) && LIKELY(s <= vm->cage_size - 32u) && LIKELY(t <= vm->cage_size - 32u) && LIKELY(p + 48u <= vm->nursery_end)) {
+        memcpy(cage + p + OFF_STR_INLINE_DATA, cage + s + OFF_STR_INLINE_DATA, 16);
+        memcpy(cage + p + OFF_STR_INLINE_DATA + m, cage + t + OFF_STR_INLINE_DATA, 16);
+        LH(p) = CELL_STRING_INLINE | ((uint64_t)(m + n) << 32); LW(p + 8u) = (uint64_t)(m + n) << 32;
+        vm->nursery_ptr = p + ((OFF_STR_INLINE_DATA + m + n + 7u) & ~7u);
+        return p | STAG_STRING;
+    }
+    if (LIKELY(m <= 64u) && LIKELY(n <= 32u) && LIKELY(s <= vm->cage_size - 80u) && LIKELY(t <= vm->cage_size - 48u) && LIKELY(p + 128u <= vm->nursery_end)) {
+        memcpy(cage + p + OFF_STR_INLINE_DATA, cage + s + OFF_STR_INLINE_DATA, 64);
+        memcpy(cage + p + OFF_STR_INLINE_DATA + m, cage + t + OFF_STR_INLINE_DATA, 32);
+        LH(p) = CELL_STRING_INLINE | ((uint64_t)(m + n) << 32); LW(p + 8u) = (uint64_t)(m + n) << 32;
+        vm->nursery_ptr = p + ((OFF_STR_INLINE_DATA + m + n + 7u) & ~7u);
+        return p | STAG_STRING;
+    }
+    uint32_t tot = m + n, hist = 0, sz = (OFF_STR_INLINE_DATA + tot + 7u) & ~7u;
+    if (LIKELY(m <= 2016u) && LIKELY(tot <= 2016u) && LIKELY(m < 256u || ((uint32_t)hs >> 16) < 4u) && LIKELY(s <= vm->cage_size - OFF_STR_INLINE_DATA - m) && LIKELY(p + sz <= vm->nursery_end)) {
+        if (tot > 256u && m >= 256u) hist = (((uint32_t)hs >> 16) + 1u) << 16;
+        ibex_append_bytes(cage + p + OFF_STR_INLINE_DATA, cage + s + OFF_STR_INLINE_DATA, m);
+        ibex_append_bytes(cage + p + OFF_STR_INLINE_DATA + m, cage + t + OFF_STR_INLINE_DATA, n);
+        LH(p) = CELL_STRING_INLINE | hist | ((uint64_t)tot << 32); LW(p + 8u) = (uint64_t)tot << 32;
+        vm->nursery_ptr = p + sz;
+        return p | STAG_STRING;
+    }
+    return ln_add_far(a, b);
 }
 LN_COLD uint32_t ln_add_slow(LRoot *top, uint32_t a, uint32_t b) {
     LN_VM;
@@ -744,6 +892,85 @@ LN_COLD uint32_t ln_add_slow(LRoot *top, uint32_t a, uint32_t b) {
     if (x < FIRST_TAG_BITS && y < FIRST_TAG_BITS) return ln_pack(vm, f64_to_u64(u64_to_f64(x) + u64_to_f64(y)));
     if (ibex_aot_try_add(vm, cage, x, y, &r)) return ln_pack(vm, r);
     return ln_ret(vm, ibex_slow_add(vm, x, y));
+}
+/* Append `count` (<= 6) one-byte strings onto `acc` in one allocation or one `str_append` write. */
+LN_LEAF_STORE uint32_t lq_append_chain(uint32_t acc, const uint32_t *parts, uint32_t count) {
+    LN_VM;
+    if (UNLIKELY(TAG(acc) != STAG_STRING) || (LN_STRESS && vm->gc_stress)) return SV_EMPTY;
+    uint32_t a = acc - STAG_STRING;
+    uint64_t ha = LH(a);
+    uint32_t ma = (uint32_t)ha, m = (uint32_t)(ha >> 32), add = 0;
+    const uint8_t *srcs[6]; uint32_t lens[6];
+    uint32_t a_ext = (ma & 0xffu) == CELL_STRING_EXT ? LF(a + OFF_STR_EXT_EXT_ID) : UINT32_MAX;
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t pv = parts[i];
+        if (UNLIKELY(TAG(pv) != STAG_STRING)) return SV_EMPTY;
+        uint32_t b = pv - STAG_STRING;
+        uint64_t hb = LH(b);
+        uint32_t mb = (uint32_t)hb, nb = (uint32_t)(hb >> 32);
+        if (nb == 0) { srcs[i] = NULL; lens[i] = 0; continue; }
+        if (LIKELY((mb & (0xffu | FLAG_TWO_BYTE)) == CELL_STRING_INLINE)) {
+            if (UNLIKELY(nb > vm->cage_size - OFF_STR_INLINE_DATA || b > vm->cage_size - OFF_STR_INLINE_DATA - nb)) return SV_EMPTY;
+            srcs[i] = cage + b + OFF_STR_INLINE_DATA; lens[i] = nb;
+        } else {
+            if (mb & FLAG_TWO_BYTE) return SV_EMPTY;
+            uint32_t ub, bb;
+            if (!str_raw_view(vm, cage, cage + b, mb, &srcs[i], &ub, &bb)) return SV_EMPTY;
+            if (a_ext != UINT32_MAX) {
+                if ((mb & 0xffu) == CELL_STRING_EXT && LF(b + OFF_STR_EXT_EXT_ID) == a_ext) return SV_EMPTY;
+                if ((mb & 0xffu) == CELL_STRING_SLICE) {
+                    uint32_t par = LF(b + 20u);
+                    if (par == 0 || ((uint8_t)LH(par) == CELL_STRING_EXT && LF(par + OFF_STR_EXT_EXT_ID) == a_ext)) return SV_EMPTY;
+                }
+            }
+            lens[i] = ub;
+        }
+        if (UNLIKELY(lens[i] > 0x3fffffffu - add)) return SV_EMPTY;
+        add += lens[i];
+    }
+    if (UNLIKELY(add == 0)) return acc;
+    if ((ma & (0xffu | FLAG_TWO_BYTE)) == CELL_STRING_INLINE) {
+        if (UNLIKELY(m > 2048u || add > 2048u - m)) return SV_EMPTY;
+        uint32_t tot = m + add, hist = 0, p;
+        if (tot > 256u) {
+            if (tot > 2016u || (m >= 256u && (ma >> 16) >= 4u)) return SV_EMPTY;
+            if (m >= 256u) hist = ((ma >> 16) + 1u) << 16;
+        }
+        if (UNLIKELY(a > vm->cage_size - OFF_STR_INLINE_DATA - m) || (p = ln_bump(vm, (OFF_STR_INLINE_DATA + tot + 7u) & ~7u)) == 0) return SV_EMPTY;
+        LH(p) = CELL_STRING_INLINE | hist | ((uint64_t)tot << 32); LW(p + 8u) = (uint64_t)tot << 32;
+        uint8_t *dst = cage + p + OFF_STR_INLINE_DATA;
+        if (m) { ibex_append_bytes(dst, cage + a + OFF_STR_INLINE_DATA, m); dst += m; }
+        for (uint32_t i = 0; i < count; i++) if (lens[i]) { ibex_append_bytes(dst, srcs[i], lens[i]); dst += lens[i]; }
+        return p | STAG_STRING;
+    }
+    if (UNLIKELY((ma & (0xffu | FLAG_TWO_BYTE | FLAG_EXTERNAL | FLAG_COW | FLAG_HOST_ARENA)) != (CELL_STRING_EXT | FLAG_EXTERNAL))) return SV_EMPTY;
+    if (UNLIKELY(a_ext != vm->str_append_ext_id) && !ln_swap_append_tip(vm, a_ext)) return SV_EMPTY;
+    uint32_t used = vm->str_append_used, p;
+    if (UNLIKELY(vm->str_append_base == NULL || LF(a + OFF_STR_EXT_EPT) != vm->str_append_ept_handle
+        || LF(a + OFF_STR_EXT_BYTE_LEN) != used || m != used || used > vm->str_append_cap
+        || add > vm->str_append_cap - used || used + add > 0x3fffffffu)
+        || UNLIKELY((p = ln_bump(vm, 32u)) == 0)) return SV_EMPTY;
+    uint8_t *dst = vm->str_append_base + used;
+    for (uint32_t i = 0; i < count; i++) if (lens[i]) { ibex_append_bytes(dst, srcs[i], lens[i]); dst += lens[i]; }
+    used += add;
+    vm->str_append_used = used;
+    LH(p) = CELL_STRING_EXT | FLAG_EXTERNAL | ((uint64_t)used << 32);
+    LW(p + 8u) = (uint64_t)a_ext << 32; LW(p + 16u) = vm->str_append_ept_handle; LW(p + 24u) = used;
+    return p | STAG_STRING;
+}
+LN_COLD uint32_t ln_append_chain_slow(LRoot *top, uint32_t acc, uint32_t count) {
+    LN_VM;
+    if (LN_STACK_FULL(top + count + 1u)) return ln_overflow(top);
+    top[count].v = acc;
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t nxt = lq_add(top[count].v, top[i].v);
+        if (nxt == SV_EMPTY) {
+            nxt = ln_add_slow(top + count + 1u, top[count].v, top[i].v);
+            if (nxt == SV_EMPTY) return SV_EMPTY;
+        }
+        top[count].v = nxt;
+    }
+    return top[count].v;
 }
 /* `op` of two numbers in the order of `ln_binop_slow`, unless that needs a call. */
 LN_LEAF_STORE uint32_t lq_binop(uint32_t op, uint32_t a, uint32_t b) {
@@ -804,6 +1031,12 @@ LN_IN uint32_t ln_sub(uint32_t a, uint32_t b) {
     int32_t r;
     if (LIKELY(SMI2(a, b)) && LIKELY(!__builtin_sub_overflow((int32_t)a, (int32_t)(b - STAG_SMI), &r))) return (uint32_t)r;
     return SV_EMPTY;
+}
+LN_IN uint32_t ln_sub_num(VmState *vm, const uint8_t *cage, uint32_t a, uint32_t b) {
+    int32_t r;
+    if (LIKELY(SMI2(a, b)) && LIKELY(!__builtin_sub_overflow((int32_t)a, (int32_t)(b - STAG_SMI), &r))) return (uint32_t)r;
+    double x, y;
+    return LIKELY(ln_f64(cage, a, &x) && ln_f64(cage, b, &y)) ? ln_small(vm, x - y) : SV_EMPTY;
 }
 LN_IN uint32_t ln_mul(uint32_t a, uint32_t b) {
     int32_t r;
@@ -907,6 +1140,96 @@ LN_IN uint32_t ln_seq(VmState *vm, uint32_t a, uint32_t b) {
     return LIKELY(TAG(a) == STAG_SMI) && LIKELY(TAG(b) == STAG_SMI) ? 0 : ln_seq_slow(a, b);
 }
 LN_IN uint32_t ln_seq_int(VmState *vm, uint32_t a, uint32_t n) { return a == n || (UNLIKELY(TAG(a) == STAG_BOXED_DOUBLE) && ln_seq_slow(a, n)); }
+/* @ref LLP 0004#enumerable-record-comparisons — the two walks have the same keys.
+ * The site fixes the exclusion. Cache only the positions of enumerable own data fields,
+ * never values or addresses. Check the inline capacity of both receivers on each use. */
+typedef struct { uint32_t shape, age, mask, count; } LScan;
+LN_LEAF_STORE uint32_t ln_diff_shapes(uint32_t a, uint32_t b, uint32_t skip, uint32_t fused) {
+    LN_VM;
+    uint64_t ha = LH(a), hb = LH(b);
+    uint32_t sa = (uint32_t)(ha >> 32), sb = (uint32_t)(hb >> 32), ca = (uint16_t)(ha >> 16), cb = (uint16_t)(hb >> 16);
+    if ((uint8_t)ha != CELL_OBJECT || (uint8_t)hb != CELL_OBJECT || sa == 0 || sb == 0) return UINT32_MAX;
+    const ForInCacheEntry *ka = &vm->for_in_cache[sa & 255u], *kb = &vm->for_in_cache[sb & 255u];
+    if (ka->shape_id != sa || kb->shape_id != sb || ka->count + kb->count > 16u) return UINT32_MAX;
+    if (fused == 1u && (ka->count == 0 || kb->count == 0)) return UINT32_MAX;
+    uint32_t cost = fused == 2u ? (ka->count ? ka->count - 1u : 0u) + (kb->count ? kb->count - 1u : 0u) : ka->count + kb->count - fused;
+    if (vm->fuel_budget_left <= cost) return UINT32_MAX;
+    uint32_t count = 0;
+    for (uint32_t j = 0; j < kb->count; j++) {
+        uint32_t key = kb->keys[j];
+        if (TAG(key) != STAG_STRING) return UINT32_MAX;
+        if (skip && ln_seq(vm, skip, key)) continue;
+        const LWide *eb = ln_second(cage, vm->by_val_get, hb, key);
+        if (!eb) return UINT32_MAX;
+        uint32_t sb_slot = (uint32_t)eb[1].v - ((uint32_t)PIC_OWN_INLINE << 24);
+        if (sb_slot >= cb) return UINT32_MAX;
+        uint32_t y = LF(b + OFF_OBJ_SLOTS + sb_slot * 4u);
+        if (y == SV_EMPTY) return UINT32_MAX;
+        const LWide *ea = ln_second(cage, vm->by_val_get, ha, key);
+        if (!ea) return UINT32_MAX;
+        uint32_t ek = (uint32_t)ea[1].v >> 24;
+        if (ek == PIC_OWN_INLINE) {
+            uint32_t sa_slot = (uint32_t)ea[1].v & 0xffffffu;
+            if (sa_slot >= ca) return UINT32_MAX;
+            uint32_t x = LF(a + OFF_OBJ_SLOTS + sa_slot * 4u);
+            if (x == SV_EMPTY) return UINT32_MAX;
+            count += !ln_seq(vm, x, y);
+        } else if (ek == PIC_ABSENT) count += (y != SV_UNDEFINED);
+        else return UINT32_MAX;
+    }
+    for (uint32_t j = 0; j < ka->count; j++) {
+        uint32_t key = ka->keys[j];
+        if (TAG(key) != STAG_STRING) return UINT32_MAX;
+        if (skip && ln_seq(vm, skip, key)) continue;
+        const LWide *eb = ln_second(cage, vm->by_val_get, hb, key);
+        if (!eb) return UINT32_MAX;
+        uint32_t ek = (uint32_t)eb[1].v >> 24;
+        if (((1u << PIC_OWN_INLINE | 1u << PIC_OWN_GETTER | 1u << PIC_PROTO_INLINE | 1u << PIC_PROTO_OVERFLOW | 1u << PIC_PROTO_GETTER) >> ek) & 1u) continue;
+        if (ek == PIC_ABSENT && (uint32_t)(eb[1].v >> 32) == 0) count++;
+        else return UINT32_MAX;
+    }
+    vm->fuel_budget_left -= cost;
+    return count;
+}
+LN_LEAF_STORE uint32_t lq_differences(LScan *plans, uint32_t a, uint32_t b, uint32_t skip, uint32_t fused) {
+    LN_VM;
+    if (TAG(a) != 0 || TAG(b) != 0 || skip == STAG_STRING || vm->gc_stress
+        || vm->nursery_end < vm->nursery_ptr || vm->nursery_end - vm->nursery_ptr < 512u) return UINT32_MAX;
+    uint64_t h = LH(a);
+    uint32_t shape = (uint32_t)(h >> 32), cap = (uint16_t)(h >> 16);
+    if ((uint8_t)h != CELL_OBJECT || shape == 0) return UINT32_MAX;
+    if ((LH(b) & LMASK) != (h & LMASK)) return ln_diff_shapes(a, b, skip, fused);
+    LScan *p = &plans[shape & 63u];
+    uint32_t mask = p->mask, kcount = p->count, count = 0;
+    if (UNLIKELY(p->shape != shape || p->age != ln_age)) {
+        const ForInCacheEntry *keys = &vm->for_in_cache[shape & 255u];
+        if (keys->shape_id != shape || keys->count > 16u) return UINT32_MAX;
+        kcount = keys->count;
+        mask = 0;
+        for (uint32_t j = 0; j < kcount; j++) {
+            uint32_t key = keys->keys[j];
+            if (TAG(key) != STAG_STRING) return UINT32_MAX;
+            if (skip && ln_seq(vm, skip, key)) continue;
+            const LWide *entry = ln_second(cage, vm->by_val_get, h, key);
+            if (!entry) return UINT32_MAX;
+            uint32_t slot = (uint32_t)entry[1].v - ((uint32_t)PIC_OWN_INLINE << 24);
+            if (slot >= 32u || (mask & (1u << slot))) return UINT32_MAX;
+            mask |= 1u << slot;
+        }
+        *p = (LScan){ shape, ln_age, mask, kcount };
+    }
+    uint32_t cost = kcount == 0 ? 0u : 2u * kcount - fused;
+    if (vm->fuel_budget_left <= cost) return UINT32_MAX;
+    if (cap < 32u && (mask >> cap)) return UINT32_MAX;
+    for (; mask; mask &= mask - 1u) {
+        uint32_t off = OFF_OBJ_SLOTS + (uint32_t)__builtin_ctz(mask) * 4u;
+        uint32_t x = LF(a + off), y = LF(b + off);
+        if (x == SV_EMPTY || y == SV_EMPTY) return UINT32_MAX;
+        count += !ln_seq(vm, x, y);
+    }
+    vm->fuel_budget_left -= cost;
+    return count;
+}
 /* Whether `a` has the text of a literal of `n` one-byte units. `head` holds the first eight at most, moved to the
  * high end, and `text` all of them. The literal itself is not needed. */
 LN_COLD uint32_t ln_spelled(uint32_t a, const char *text, uint32_t n) {
@@ -964,9 +1287,23 @@ LN_COLD uint32_t ln_cmp_slow(LRoot *top, uint32_t op, uint32_t a, uint32_t b) {
     uint32_t r = (op == 0 ? ibex_slow_lt : op == 1 ? ibex_slow_le : op == 2 ? ibex_slow_gt : ibex_slow_ge)(vm, x, y);
     return vm->status == DISPATCH_OK ? r : 2u;
 }
+/* @ref LLP 0024#247-numbers-and-elements — a one-unit string ordered against a one-byte literal. */
+LN_IN uint32_t ln_cmp_unit(const uint8_t *cage, uint32_t op, uint32_t a, uint32_t b) {
+    if (TAG(a) != STAG_STRING || (LH(a - STAG_STRING) & (UINT64_C(0xffffffff000000ff) | FLAG_TWO_BYTE))
+        != (CELL_STRING_INLINE | UINT64_C(1) << 32)) return 3;
+    uint32_t c = cage[a - STAG_STRING + OFF_STR_INLINE_DATA];
+    return op == 0 ? c < b : op == 1 ? c <= b : op == 2 ? c > b : c >= b;
+}
 LN_IN uint32_t ln_cmp(uint32_t op, uint32_t a, uint32_t b) {
     int32_t p = (int32_t)a, q = (int32_t)b;
     if (LIKELY(SMI2(a, b))) return op == 0 ? p < q : op == 1 ? p <= q : op == 2 ? p > q : p >= q;
+    return 3;
+}
+LN_IN uint32_t ln_cmp_num(const uint8_t *cage, uint32_t op, uint32_t a, uint32_t b) {
+    int32_t p = (int32_t)a, q = (int32_t)b;
+    if (SMI2(a, b)) return op == 0 ? p < q : op == 1 ? p <= q : op == 2 ? p > q : p >= q;
+    double x, y;
+    if (LIKELY(ln_f64(cage, a, &x) && ln_f64(cage, b, &y))) return op == 0 ? x < y : op == 1 ? x <= y : op == 2 ? x > y : x >= y;
     return 3;
 }
 /* `++a < b` */
@@ -1016,6 +1353,13 @@ LN_IN uint32_t ln_type(VmState *vm, const uint8_t *cage, uint32_t v) {
     return TAG(v) == STAG_BIGINT ? SMI(6) : ln_type_slow(vm, v);
 }
 LN_LEAF uint32_t ln_typeof_val(uint32_t v) { LN_VM; return vm->typeof_strs[ln_type(vm, cage, v) >> 3] | STAG_STRING; }
+LN_IN uint32_t ln_typeof_fast(VmState *vm, const uint8_t *cage, uint32_t v) {
+    if (LIKELY(TAG(v) == 0)) {
+        uint8_t k = (uint8_t)LH(v);
+        if (LIKELY((k == CELL_OBJECT || k == CELL_ARRAY) && v != vm->function_proto)) return vm->typeof_strs[1] | STAG_STRING;
+    } else if (LIKELY(TAG(v) == STAG_STRING)) return vm->typeof_strs[4] | STAG_STRING;
+    return ln_typeof_val(v);
+}
 #define SVB(x) ((x) ? SV_TRUE : SV_FALSE)
 
 LN_IN uint32_t ln_new_cell(VmState *vm, uint8_t *cage, uint32_t v) {
@@ -1052,16 +1396,24 @@ LN_LEAF_STORE uint32_t ln_new_object(uint32_t cap) {
     return p;
 }
 LN_COLD uint32_t ln_new_object_slow(LRoot *top, uint32_t cap) { LN_VM; ENTER(); return ln_ret(vm, ibex_slow_new_object(vm, cap)); }
-/* `cap` is the inline capacity of the template. */
-LN_IN uint32_t ln_new_literal(VmState *vm, uint8_t *cage, uint32_t tid, uint32_t cap) {
+/* @ref LLP 0024#2414-planned-offsets — initialize a copied prefix once and the remaining slots from the template. */
+LN_IN uint32_t ln_new_prefix(VmState *vm, uint8_t *cage, uint32_t tid, uint32_t cap, const uint8_t *src, uint32_t count) {
     const ObjTmplEntry *t = &vm->obj_tmpls[tid];
     if (UNLIKELY(!t->ready)) return SV_EMPTY;
     uint32_t p = ln_bump(vm, (16u + cap * 4u + 7u) & ~7u);
     if (UNLIKELY(p == 0)) return SV_EMPTY;
     LH(p) = (uint64_t)(CELL_OBJECT | (cap << 16)) | ((uint64_t)t->shape_id << 32);
     LW(p + 8u) = (uint64_t)vm->object_proto << 32;
-    memcpy(cage + p + 16u, t->slots, cap * 4u);
+    if (count != 0) {
+        /* @ref LLP 0031.020#revised-ownership-boundary — a copied number box now has two owners. */
+        vm->record_box_floor = 0;
+        memcpy(cage + p + 16u, src + 16u, count * 4u);
+    }
+    if (count < cap) memcpy(cage + p + 16u + count * 4u, t->slots + count, (cap - count) * 4u);
     return p;
+}
+LN_IN uint32_t ln_new_literal(VmState *vm, uint8_t *cage, uint32_t tid, uint32_t cap) {
+    return ln_new_prefix(vm, cage, tid, cap, NULL, 0);
 }
 LN_COLD uint32_t ln_new_literal_slow(LRoot *top, uint32_t tid) {
     LN_VM;
@@ -1071,6 +1423,25 @@ LN_COLD uint32_t ln_new_literal_slow(LRoot *top, uint32_t tid) {
     return r;
 }
 /* An empty array with room for `cap` values, a multiple of four. `ln_extend_far` gives up the boxes of numbers. */
+LN_IN uint32_t ln_new_array4(VmState *vm) {
+    uint8_t *cage = LN_CAGE;
+    uint32_t p = ln_bump(vm, LN_ARRAY_SIZE(4u));
+    if (UNLIKELY(p == 0)) return SV_EMPTY;
+    uint64_t e = SV_EMPTY | ((uint64_t)SV_EMPTY << 32);
+    LH(p) = CELL_SV_ARRAY | (UINT64_C(4) << 32); LW(p + 8u) = 0;
+    LW(p + OFF_SVA_SLOTS) = e; LW(p + OFF_SVA_SLOTS + 8u) = e;
+    return ln_array_cell(vm, p + 32u, p, 0, 1u);
+}
+LN_IN uint32_t ln_new_array8(VmState *vm) {
+    uint8_t *cage = LN_CAGE;
+    uint32_t p = ln_bump(vm, LN_ARRAY_SIZE(8u));
+    if (UNLIKELY(p == 0)) return SV_EMPTY;
+    uint64_t e = SV_EMPTY | ((uint64_t)SV_EMPTY << 32);
+    LH(p) = CELL_SV_ARRAY | (UINT64_C(8) << 32); LW(p + 8u) = 0;
+    LW(p + OFF_SVA_SLOTS) = e; LW(p + OFF_SVA_SLOTS + 8u) = e;
+    LW(p + OFF_SVA_SLOTS + 16u) = e; LW(p + OFF_SVA_SLOTS + 24u) = e;
+    return ln_array_cell(vm, p + 48u, p, 0, 1u);
+}
 LN_LEAF_STORE uint32_t lq_new_array(uint32_t cap) {
     LN_VM;
     uint32_t p = cap <= 128u ? ln_bump(vm, LN_ARRAY_SIZE(cap)) : 0;

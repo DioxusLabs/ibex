@@ -120,7 +120,7 @@ pub fn predicted_captures(
 
 /// Current AOT ABI version (lockstep with `ibex_vm::abi::IBEX_AOT_ABI_VERSION`).
 /// @ref LLP 0031.020#revised-ownership-boundary — v9 places the private bounds before the JIT tables
-pub const IBEX_AOT_ABI_VERSION: u32 = 18;
+pub const IBEX_AOT_ABI_VERSION: u32 = 20;
 
 /// Deterministic 64-bit FNV-1a content hash of an `.ibc` module (lockstep with `ibex_vm::aot_rt::fnv1a64`).
 pub fn fnv1a64(bytes: &[u8]) -> u64 {
@@ -1115,7 +1115,11 @@ fn compile_aot_sharded(
                 configure_cc_common(&mut cmd, opts);
                 #[cfg(target_arch = "aarch64")]
                 if cp.ends_with("shard_lean.c") {
-                    cmd.args(["-ffixed-x27", "-ffixed-x28", "-DLN_REGS"]);
+                    cc_flags::compact_registers(&mut cmd);
+                    #[cfg(target_vendor = "apple")]
+                    if profile.is_none() {
+                        cc_flags::compact_layout(&mut cmd, opts);
+                    }
                 }
                 if let Some(profile) = profile {
                     if thin {
@@ -1234,7 +1238,10 @@ pub fn compile_aot_binary_with_profile(
             "cannot locate the ibex-aot-rt static library (build with `cargo build --release -p ibex-aot-rt` or set IBEX_AOT_RT_LIB)".to_owned()
         })?;
 
-    if profile.is_some() || prep.compiled_fns.len() > 64
+    // @ref LLP 0024#243-which-functions-and-modules — a full bucket can compile alongside the compact shard.
+    let full_bucket = cfg!(all(target_arch = "aarch64", target_vendor = "apple"))
+        && !opts.ubsan && !opts.optimize_size && emit_opts.compile_mask.is_none() && prep.compiled_fns.len() >= 48;
+    if profile.is_some() || (prep.compiled_fns.len() > 64 || full_bucket)
         && opts.emit_c_path.is_none()
         && std::thread::available_parallelism().map_or(4, |n| n.get()) > 1
     {

@@ -220,8 +220,9 @@ fn flush_reserved_jobs(vm: &mut Vm) -> Result<(), OutOfMemory> {
     }
     let count =
         (core::mem::take(&mut vm.state.c_microtasks_len) as usize).min(vm.roots.c_microtasks.len());
-    debug_assert!(count <= vm.roots.microtasks.capacity() - vm.roots.microtasks.len());
-    for slot in &mut vm.roots.c_microtasks[..count] {
+    let start = (core::mem::take(&mut vm.state.c_microtasks_head) as usize).min(count);
+    debug_assert!(count - start <= vm.roots.microtasks.capacity() - vm.roots.microtasks.len());
+    for slot in &mut vm.roots.c_microtasks[start..count] {
         let job = core::mem::take(slot);
         vm.roots.microtasks.push_back(MicrotaskJob {
             callback: job.callback,
@@ -253,6 +254,160 @@ fn resolve_child<'a>(scope: &mut RootScope<'a>, child: Handle<'a>) -> bool {
     done != 0
 }
 
+#[cfg(all(feature = "aot-jobs", not(any(feature = "jit", feature = "aot-census"))))]
+#[repr(C)]
+struct LeanUnit {
+    _flush: extern "C" fn(),
+    drain: unsafe extern "C" fn(
+        *mut crate::abi::VmState,
+        *mut crate::abi::CallFrame,
+        *mut u64,
+        *const u32,
+        *const u8,
+        *const u8,
+    ) -> i32,
+}
+
+#[cfg(all(feature = "aot-jobs", not(any(feature = "jit", feature = "aot-census"))))]
+fn try_drain_lean_jobs(vm: &mut Vm) -> Result<Option<Result<Option<DrainStepOutcome>, VmError>>, VmError> {
+    if vm.state.lean_owner.is_null()
+        || !vm.locked_down
+        || vm.state.async_context_flags != 0
+        || promise_hooks_active(vm)
+        || (vm.roots.microtasks.is_empty() && vm.state.c_microtasks_len == 0)
+        || vm.roots.active_frames != 0
+        || vm.roots.frames.len() < 2
+        || vm.nested_rust_depth != 0
+        || vm.state.aot_depth >= crate::abi::AOT_MAX_DEPTH
+        || vm.profiler.is_some()
+        || vm.interrupt_handle.is_some()
+        || vm.deadline.is_some()
+        || vm.preempt_check.is_some()
+        || vm.timed_out
+        || vm.interrupted_abort
+        || vm.pause_pending
+        || vm.overdraw_slice_active
+        || vm.memory_exhausted()
+        || vm.heap.remembered_overflow
+        || vm.state.fuel_remaining_u64 != u64::MAX
+        || vm.heap.gc_stress
+        || vm.state.funcs.is_null()
+    {
+        return Ok(None);
+    }
+    let rlen = vm.roots.microtasks.len();
+    if rlen != 0 {
+        let clen = vm.state.c_microtasks_len as usize;
+        let chead = (vm.state.c_microtasks_head as usize).min(clen);
+        let ccount = clen - chead;
+        if rlen + ccount > vm.state.c_microtasks_cap as usize
+            || vm.roots.microtasks.iter().any(|j| j.is_reject || j.is_failure_handler)
+        {
+            return Ok(None);
+        }
+        if ccount != 0 {
+            vm.roots.c_microtasks.copy_within(chead..clen, rlen);
+            if rlen + ccount < clen {
+                vm.roots.c_microtasks[rlen + ccount..clen].fill(crate::abi::CMicrotaskJob::default());
+            }
+        }
+        for (dst, job) in vm.roots.c_microtasks[..rlen]
+            .iter_mut()
+            .zip(vm.roots.microtasks.drain(..))
+        {
+            *dst = crate::abi::CMicrotaskJob {
+                callback: job.callback,
+                arg: job.arg,
+                child: job.child,
+                pad: u32::from(job.host),
+            };
+        }
+        vm.roots.rust_microtasks_len = 0;
+        vm.state.c_microtasks_head = 0;
+        vm.state.c_microtasks_len = (rlen + ccount) as u32;
+    }
+    let drain = unsafe { (*(vm.state.lean_owner as *const LeanUnit)).drain };
+    vm.sync_heap_from_state();
+    vm.sync_state_from_heap();
+    vm.refresh_fast_ext_guards();
+    vm.watch_native_stack();
+    vm.state.vm_ptr = (vm as *mut Vm).cast();
+    let base_fp = vm.roots.frames.as_mut_ptr();
+    let base_regs = vm.roots.reg_stack.as_mut_ptr().cast::<u64>();
+    let (prev_entry_fp, prev_fp, prev_ip, prev_pause) = (
+        vm.state.entry_fp,
+        vm.state.fp,
+        vm.state.cur_ip,
+        vm.allow_pause_active,
+    );
+    vm.roots.active_frames = 1;
+    vm.allow_pause_active = true;
+    vm.state.aot_depth += 1;
+    let rc = loop {
+        if vm.state.fuel_budget_left == 0 {
+            vm.settle_fuel_slice();
+            vm.take_fuel_slice();
+        }
+        let rust_mt_len = &raw const vm.roots.rust_microtasks_len;
+        let pause_flag = (&raw const vm.pause_pending).cast::<u8>();
+        let ovf_flag = (&raw const vm.heap.remembered_overflow).cast::<u8>();
+        let rc = unsafe { drain(&mut *vm.state, base_fp, base_regs, rust_mt_len, pause_flag, ovf_flag) };
+        if rc != 0
+            || vm.state.c_microtasks_len == 0
+            || !vm.roots.microtasks.is_empty()
+            || vm.state.async_context_flags != 0
+            || vm.pause_pending
+            || vm.heap.remembered_overflow
+        {
+            break rc;
+        }
+    };
+    vm.settle_fuel_slice();
+    vm.sync_heap_from_state();
+    if rc < 0 {
+        vm.record_failed_entry(-rc);
+    }
+    (vm.state.entry_fp, vm.state.fp, vm.state.cur_ip) = (prev_entry_fp, prev_fp, prev_ip);
+    vm.allow_pause_active = prev_pause;
+    vm.roots.active_frames = 0;
+    vm.state.aot_depth -= 1;
+    let child = vm.roots.c_microtasks[CURRENT_JOB].child;
+    vm.roots.c_microtasks[CURRENT_JOB].child = HeapPtr32::NULL;
+    if rc == 2 {
+        let value = vm.state.return_val;
+        resolve_promise(vm, child, value).map_err(|_| VmError::OutOfMemory)?;
+        return Ok(Some(Ok(None)));
+    }
+    if rc < 0 {
+        let st = -rc;
+        if st == crate::abi::DISPATCH_THROW {
+            let exc = vm.state.exception;
+            clear_throw_status(vm);
+            if !child.is_null() {
+                settle_promise(vm, child, PROMISE_REJECTED, exc).map_err(|_| VmError::OutOfMemory)?;
+                return Ok(Some(Ok(None)));
+            }
+            if report_failure(vm, exc).map_err(|_| VmError::OutOfMemory)? {
+                return Ok(Some(Ok(None)));
+            }
+            vm.roots.pending_exception = exc;
+            let msg = vm.format_thrown(exc);
+            return Err(VmError::Thrown(msg));
+        }
+        if st == crate::abi::DISPATCH_OOM {
+            return Err(VmError::OutOfMemory);
+        }
+        if st == crate::abi::DISPATCH_BUDGET {
+            return Ok(Some(Ok(Some(DrainStepOutcome::PausedFrame(child)))));
+        }
+        return Err(VmError::Internal(format!("lean microtask drain status {st}")));
+    }
+    if rc == 0 && !vm.pause_pending && !vm.heap.remembered_overflow {
+        return Ok(Some(Ok(None)));
+    }
+    Ok(None)
+}
+
 #[inline(never)]
 pub(super) fn drain_verified_jobs(
     vm: &mut Vm,
@@ -266,6 +421,16 @@ pub(super) fn drain_verified_jobs(
         warmup,
     } = options;
     loop {
+        #[cfg(all(feature = "aot-jobs", not(any(feature = "jit", feature = "aot-census"))))]
+        if let Some(res) = try_drain_lean_jobs(vm)? {
+            if let Some(stop) = res? {
+                return Ok(Some(stop));
+            }
+            if vm.state.c_microtasks_len == 0 && vm.roots.microtasks.is_empty() {
+                break;
+            }
+            continue;
+        }
         if vm.state.c_microtasks_len != 0 {
             if vm.roots.microtasks.len() + vm.state.c_microtasks_len as usize
                 > vm.roots.microtasks.capacity()
@@ -300,7 +465,11 @@ pub(super) fn drain_verified_jobs(
         let prev_pause = vm.allow_pause_active;
         let generation = vm.shapes.shape_generation;
         // Bound the delay before the outer exit can reclaim retired JIT slabs.
-        let mut left = if renew {
+        let mut left = if cfg!(all(feature = "aot-jobs", not(any(feature = "jit", feature = "aot-census"))))
+            && !vm.state.lean_owner.is_null()
+        {
+            1
+        } else if renew {
             128
         } else if handoff {
             32

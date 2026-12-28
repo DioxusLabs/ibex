@@ -65,6 +65,46 @@ fn leading_shift(body: &[Inst], inputs: RegSet) -> Option<(String, String)> {
     ))
 }
 
+// A span shrinks by a signed shift, and the matching remainder shrinks
+// only on the arm that proves it is large enough. Other uses stay on the
+// general path so changing these two C locals cannot change their arithmetic.
+fn remainder_pair(body: &[Inst], post: &[Inst], carried: RegSet) -> Option<(u8, u8)> {
+    let ShrI8 { dst: span, .. } = body.first()?.op else {
+        return None;
+    };
+    let j = post.iter().position(|i| matches!(i.op, JFalse { .. }))?;
+    let cmp = &post[j.checked_sub(1)?];
+    let Ge { a: rem, b, .. } = cmp.op else {
+        return None;
+    };
+    let JFalse { target, .. } = post[j].op else {
+        return None;
+    };
+    if b != span || rem == span || !carried.contains(rem) || !carried.contains(span) {
+        return None;
+    }
+    let mut sub = false;
+    for inst in &body[1..] {
+        let (reads, writes) = op_use_def(inst.op, 32);
+        if inst.pc == cmp.pc && !writes.contains(rem) && !writes.contains(span) {
+            continue;
+        }
+        if !sub
+            && post[j].pc < inst.pc
+            && inst.pc < target
+            && matches!(inst.op, Sub { dst, a, b } | SubN { dst, a, b } if dst == rem && a == rem && b == span)
+        {
+            sub = true;
+        } else if [rem, span]
+            .iter()
+            .any(|&r| reads.contains(r) || writes.contains(r))
+        {
+            return None;
+        }
+    }
+    sub.then_some((rem, span))
+}
+
 fn arithmetic(
     ctx: &Context<'_>,
     out: &mut String,
@@ -426,9 +466,15 @@ pub(super) fn build(ctx: &Context<'_>, top: usize, frameless: bool) -> Option<Ch
             vm->reg_stack_end - (fp->regs + fp->num_regs) < {regs} || !rd_u32(cage + vm->global_obj + OFF_HDR_EXTRA)) break;").ok()?;
     }
     bind(&mut out, ctx.prefix, "ics", ic, id, "_callee");
-    writeln!(out, "        Pic4 *_sites = vm->funcs[{id}].ics;
-        uint8_t *_data; uint32_t _len; uint16_t _kind;
+    writeln!(out, "        Pic4 *_sites = vm->funcs[{id}].ics;").ok()?;
+    if frameless && src == 0 {
+        // read_entry already resolved this immutable parameter. No call,
+        // allocation or refill can intervene before this chunk returns.
+        out.push_str("        uint8_t *_data = data; uint32_t _len = len;\n");
+    } else {
+        writeln!(out, "        uint8_t *_data; uint32_t _len; uint16_t _kind;
         if (!{}_ta_hoist_resolve(vm, cage, r{src}, 0, &_data, &_len, &_kind) || _kind != 8u) break;",ctx.prefix).ok()?;
+    }
     let mut inner = String::new();
     let arg = shifted_argument(a, &tail[..last - post.len()], post, prep, &scalars, f);
     let cursor = arg.map(|_| a);
@@ -449,6 +495,10 @@ pub(super) fn build(ctx: &Context<'_>, top: usize, frameless: bool) -> Option<Ch
     // Keep the last complete header separate from the speculative iteration.
     // A miss must resume before the first uncommitted instruction.
     let carried = written.intersect(inputs);
+    let shift = leading_shift(&tail[..last], inputs);
+    let pair = shift
+        .as_ref()
+        .and_then(|_| remainder_pair(&tail[..last], post, carried));
     for r in carried.iter() {
         if cursor == Some(r) {
             writeln!(
@@ -456,6 +506,15 @@ pub(super) fn build(ctx: &Context<'_>, top: usize, frameless: bool) -> Option<Ch
                 "        double _start = u64_to_f64(r{r});
         if (!(_start > 0 && _start < 2147483648.0) || (int32_t)_start != _start) break;
         int64_t _keep{r} = (int32_t)_start;"
+            )
+            .ok()?;
+        } else if pair.is_some_and(|(rem, _)| rem == r) {
+            // Exclude negative zero too: it must survive a replay.
+            writeln!(
+                out,
+                "        double _rem = u64_to_f64(r{r});
+        if (!(r{r} >> 63 == 0 && _rem <= INT32_MAX && (int32_t)_rem == _rem)) break;
+        int32_t _keep{r} = (int32_t)_rem;"
             )
             .ok()?;
         } else {
@@ -491,14 +550,21 @@ pub(super) fn build(ctx: &Context<'_>, top: usize, frameless: bool) -> Option<Ch
         )
         .ok()?;
     }
-    let shift = leading_shift(&tail[..last], inputs);
     if let Some((init, _)) = &shift {
         out.push_str(init);
+        if pair.is_some() {
+            out.push_str("        if (_right < 0) break;\n");
+        }
     }
     out.push_str("        while (budget > 2u) {\n");
     declare(&mut out, inputs.union(written).difference(carried), inputs);
     for r in carried.iter() {
-        writeln!(out, "            double _d{r} = _keep{r};").ok()?;
+        match pair {
+            Some((_, span)) if r == span => writeln!(out, "            int32_t _d{r} = _right;"),
+            Some((rem, _)) if r == rem => writeln!(out, "            int32_t _d{r} = _keep{r};"),
+            _ => writeln!(out, "            double _d{r} = _keep{r};"),
+        }
+        .ok()?;
     }
     if let Some(r) = cursor {
         if !carried.contains(r) {
@@ -581,6 +647,14 @@ pub(super) fn build(ctx: &Context<'_>, top: usize, frameless: bool) -> Option<Ch
             (left, right)
         };
         writeln!(out, "            if (_d{x} {op} _d{y}) {{").ok()?;
+        // If the load controls the next address, a conditional select puts
+        // every next load behind that result. Keep the branch on Apple arm64.
+        if let Some(r) = cursor
+            && (x == dst || y == dst)
+            && arms.iter().any(|i| op_use_def(i.op, 32).1.contains(r))
+        {
+            out.push_str("#if defined(__aarch64__) && defined(__APPLE__) && defined(__clang__)\n            __asm__ volatile(\"\");\n#endif\n");
+        }
         let mut other = nums;
         for inst in left {
             arithmetic(ctx, &mut out, &mut nums, inst, cursor)?;
@@ -610,7 +684,11 @@ pub(super) fn build(ctx: &Context<'_>, top: usize, frameless: bool) -> Option<Ch
         writeln!(out, "            if (!(_d{a} < _d{b})) {{").ok()?;
     }
     for r in exit.iter() {
-        writeln!(out, "                r{r} = f64_to_u64(_d{r});").ok()?;
+        if cursor == Some(r) {
+            writeln!(out, "                r{r} = f64_to_u64((double)_ic);").ok()?;
+        } else {
+            writeln!(out, "                r{r} = f64_to_u64(_d{r});").ok()?;
+        }
     }
     writeln!(
         out,
@@ -648,6 +726,50 @@ pub(super) fn write_entry(ctx: &Context<'_>, top: usize) -> Option<String> {
     Some(update_body(ctx, top, true)?.code)
 }
 
+// In a binary reduction the two children of (last >> 1) are last and
+// last ^ 1. They may change places only if the two reads have no other
+// consumers and the numeric operation commutes, including for signed zero.
+fn child_pair(body: &[Inst], keys: &[Option<Index>], cursor: Option<(u8, u8)>) -> Option<usize> {
+    let (parent, 1) = cursor? else { return None };
+    let [prefix @ .., combine, put, _] = body else {
+        return None;
+    };
+    let PutByVal { key, val, .. } = put.op else {
+        return None;
+    };
+    let (dst, a, b) = match combine.op {
+        Add { dst, a, b } | AddN { dst, a, b } | Mul { dst, a, b } | MulN { dst, a, b } => {
+            (dst, a, b)
+        }
+        _ => return None,
+    };
+    if key != parent || dst != val || a == b {
+        return None;
+    }
+    let mut reads = prefix
+        .iter()
+        .enumerate()
+        .filter_map(|(i, inst)| match inst.op {
+            GetByVal { dst, .. } => Some((i, dst)),
+            _ => None,
+        });
+    let (i, x) = reads.next()?;
+    let (j, y) = reads.next()?;
+    if reads.next().is_some() || !((a == x && b == y) || (a == y && b == x)) {
+        return None;
+    }
+    for (pos, r) in [(i, x), (j, y)] {
+        if prefix[pos + 1..].iter().any(|inst| {
+            let (uses, defs) = op_use_def(inst.op, 32);
+            uses.contains(r) || defs.contains(r)
+        }) {
+            return None;
+        }
+    }
+    let (u, v) = (keys[i]?, keys[j]?);
+    (u.shift == 1 && v.shift == 1 && matches!((u.offset, v.offset), (0, 1) | (1, 0))).then_some(i)
+}
+
 fn update_body(ctx: &Context<'_>, top: usize, trial: bool) -> Option<Chunk> {
     let fa = ctx.fa;
     let tail = &fa.insts[top..];
@@ -677,6 +799,11 @@ fn update_body(ctx: &Context<'_>, top: usize, trial: bool) -> Option<Chunk> {
         _ => None,
     });
     let keys = index_keys(&tail[..last], fa.meta.num_regs, cursor.map(|c| c.0));
+    let children = if trial {
+        child_pair(&tail[..last], &keys, cursor)
+    } else {
+        None
+    };
     // A signed right shift cannot increase a nonnegative integer. The first
     // shifted value therefore bounds every subsequent iteration of this chunk.
     // @ref LLP 0031.018#indexed-collection-methods — guard the whole view before stores
@@ -704,12 +831,23 @@ fn update_body(ctx: &Context<'_>, top: usize, trial: bool) -> Option<Chunk> {
         }
         match inst.op {
             GetByVal { obj: r, dst, key } if !store && r == obj && numbers.contains(key) => {
-                emit_index(&mut body, key, keys[i], range.is_some(), "_right")?;
-                writeln!(
-                    body,
-                    "            memcpy(&_d{dst}, _data + (size_t)_index * 8u, 8);"
-                )
-                .ok()?;
+                if children == Some(i) {
+                    writeln!(body, "            _d{dst} = u64_to_f64(_last_bits);").ok()?;
+                } else {
+                    if children.is_some() {
+                        body.push_str("            _index = _last_index ^ 1u;\n");
+                    } else {
+                        emit_index(&mut body, key, keys[i], range.is_some(), "_right")?;
+                        if trial {
+                            writeln!(body, "            if (_index == _last_index) _d{dst} = u64_to_f64(_last_bits); else").ok()?;
+                        }
+                    }
+                    writeln!(
+                        body,
+                        "            memcpy(&_d{dst}, _data + (size_t)_index * 8u, 8);"
+                    )
+                    .ok()?;
+                }
                 numbers.insert(dst);
             }
             PutByVal { obj: r, key, val }
@@ -778,6 +916,7 @@ fn update_body(ctx: &Context<'_>, top: usize, trial: bool) -> Option<Chunk> {
     uint64_t largest = ((uint64_t)_right >> {right}u) << {left}u;
     if (largest > INT32_MAX || largest + {offset}u >= _len) return 0;
     memcpy(_data + 8u*(size_t)_right, &r{val},8);
+    uint32_t _last_index = (uint32_t)_right; uint64_t _last_bits = r{val};
 ",ctx.prefix);
         for reg in written.iter() {
             writeln!(code, "    double _d{reg};").ok()?;
@@ -788,6 +927,7 @@ fn update_body(ctx: &Context<'_>, top: usize, trial: bool) -> Option<Chunk> {
         --budget;
 {body}
         memcpy(_data + 8u*(size_t)_index, &_bits, 8);
+        _last_index = _index; _last_bits = _bits;
     }} while (_right > {limit});
     *result = ETAG_UNDEFINED; *fuel = budget; return 1;"
         )

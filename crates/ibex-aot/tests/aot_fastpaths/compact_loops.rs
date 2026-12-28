@@ -7,6 +7,45 @@ fn emitted(src: &str) -> String {
     ibex_aot::emit_c_module(&compile_js(src)).unwrap()
 }
 
+/// @ref LLP 0004#captured-string-appends — a copied writer commits a prefix before a lookup or coercion.
+#[test]
+fn aot_compact_loops_append_to_a_captured_string_ubsan() {
+    let src = large(include_str!("../fixtures/captured_append.js")) + r#"
+function drain(out, items) {
+    for (let i = 0; i < items.length; ++i) out.push(items[i]);
+}
+const buf = makeSink(), many = [];
+for (let i = 0; i < 5000; ++i) many.push(i % 37 ? "ab" : "c");
+drain(buf, many);
+print(buf.read().length, buf.read() === many.join(""));
+const replacement = makeSink(), begin = buf.read();
+const data = ["a","b","c","d","e","f","g"];
+Object.defineProperty(data, "3", {get() {
+    buf.push = replacement.push;
+    return "D";
+}});
+drain(buf, data);
+print(buf.read().slice(begin.length), replacement.read());
+const throwing = ["a","b","c",{ toString() { throw "stop"; } },"e"];
+try { drain(buf, throwing); } catch (e) { print(e, replacement.read()); }
+for (const count of [1, 7, 8, 2047, 2048, 2049, 4097]) {
+    const sink = makeSink(), a = Array(count).fill("abc");
+    const at = Math.floor(count / 2);
+    a[at] = null;
+    const prefix = "abc".repeat(at);
+    a.push("尾");
+    drain(sink, a);
+    const before = sink.read();
+    print(before === prefix + "abc".repeat(count - at - 1) + "尾");
+    delete a[at];
+    drain(sink, a);
+    print(sink.read() === before + prefix + "undefined" + "abc".repeat(count - at - 1) + "尾");
+}
+"#;
+    assert!(emitted(&src).contains("+= (int32_t)ln_append("));
+    check_parity("compact_captured_append", &src);
+}
+
 /// @ref LLP 0024#2411-loops-over-plain-numbers — functions that only compute run on plain numbers, also inside their callers:
 /// the same results, errors, traces and fuel for any argument, with builtins read into variables and parts of an index.
 #[test]

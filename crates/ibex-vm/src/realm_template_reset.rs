@@ -750,6 +750,7 @@ impl Vm {
             }
             c_microtasks.fill(crate::abi::CMicrotaskJob::default());
             self.state.c_microtasks_len = 0;
+            self.state.c_microtasks_head = 0;
             unhandled_rejections.clear();
             #[cfg(feature = "host-async-context")]
             {
@@ -867,6 +868,7 @@ impl Vm {
         self.state.args_shapes = [0; 17];
         self.state.str_append_ext_id = u32::MAX;
         self.state.str_append_base = core::ptr::null_mut();
+        self.state.str_append_tips = [crate::abi::StrAppendTip { base: core::ptr::null_mut(), ext_id: u32::MAX, ept_handle: 0, used: 0, cap: 0 }; 12];
         self.state.obj_len_slots = [0; 4];
         self.state.ctor_proto_shapes = [0; 4];
         self.state.ctor_proto_slots = [0; 4];
@@ -914,10 +916,7 @@ impl Vm {
         self.state.fast_ext_ctx = core::ptr::null_mut();
         self.state.fast_ext_mod_id = u32::MAX;
         self.state.fast_ext_guards = 0;
-        #[cfg(feature = "host-async-context")]
-        {
-            self.state.async_context_flags = 0;
-        }
+        self.state.async_context_flags = 0;
         if !self.modules.is_empty() {
             self.activate_module(tmpl.active_module);
         } else {

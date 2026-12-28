@@ -845,6 +845,17 @@ function scan(re) {
 }
 for (const re of [/ab/, /ab/g, /ab/y, /(a)(b)?/g, /^\s+|\s+$/g, /(\w)+(?=-)/, /[^a]*$/, /(?:)/g, /(?<x>a)b/, /\w+?b|abab/])
   scan(re);
+// Exercise all lanes at a nonzero start, both tails and charge boundaries.
+const punct = /[&<>]/g, word = /^[a-zA-Z0-9]+$/, space = /[\s!]/g;
+for (let n = 0; n <= 65; n++) {
+  const prefix = "a".repeat(n);
+  for (const suffix of ["", ">", "z", "\u00a0!", "\u00e9&"]) {
+    const text = prefix + suffix;
+    punct.lastIndex = space.lastIndex = 3;
+    out.push(punct.test("&&&" + text), punct.lastIndex, word.test(text),
+             space.test("!!!" + text), space.lastIndex, text.search(/[&<>]/));
+  }
+}
 const attempt = (f) => { try { return String(f()); } catch (e) { return e.name; } };
 function touch(re, s) { re.exec(s); return re.test(s) + s.replace(re, "-") + re.lastIndex; }
 const frozen = Object.freeze(/ab/g), own = /ab/, object = /ab/g, deep = /^(?:(a)|b)*$/;

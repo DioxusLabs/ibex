@@ -65,9 +65,10 @@ impl super::Heap {
         Ok(heap)
     }
 
-    /// Double the nursery after three minors of a half-full nursery or more that each copied
-    /// little, but not nearly nothing.
+    /// Two substantial collections can justify the first doubling. Larger
+    /// nurseries need longer evidence of lower survival to justify more pages.
     /// Return to the default size as soon as half of it survives.
+    /// @ref LLP 0004#adaptive-nursery — bound both copying and the cost of the next pause.
     pub(super) fn adapt_nursery(&mut self, previous_top: u32, scan_start: u32) {
         // Copying less than this is already cheap.
         const MIN_PROMOTED: u32 = 48 << 10;
@@ -76,10 +77,11 @@ impl super::Heap {
         }
         let promoted = self.old_ptr - scan_start;
         let size = self.nursery_end - self.nursery_start;
-        if promoted < size / 8 {
+        let (limit, cycles) = if size == super::DEFAULT_NURSERY_BYTES { (size / 6, 2) } else { (size / 8, 3) };
+        if promoted < limit {
             let used = previous_top - self.nursery_start;
             self.low_survival += u8::from(promoted >= MIN_PROMOTED && used >= size / 2);
-            if self.low_survival == 3 {
+            if self.low_survival == cycles {
                 self.nursery_end = self.old_a_start.min(self.nursery_end + size);
                 self.low_survival = 0;
             }

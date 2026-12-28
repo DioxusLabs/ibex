@@ -1080,7 +1080,8 @@ impl Vm {
             emit(RootCategory::Microtasks, HeapEdgeLabel::Owned(format!("job[{ji}].child")), job.child);
         }
         let c_len = (self.state.c_microtasks_len as usize).min(self.roots.c_microtasks.len());
-        for (ci, job) in self.roots.c_microtasks[..c_len].iter().enumerate() {
+        let c_head = (self.state.c_microtasks_head as usize).min(c_len);
+        for (ci, job) in self.roots.c_microtasks[c_head..c_len].iter().enumerate() {
             if let Some(p) = job.callback.as_ptr() {
                 emit(RootCategory::Microtasks, HeapEdgeLabel::Owned(format!("c_job[{ci}].cb")), p);
             }
