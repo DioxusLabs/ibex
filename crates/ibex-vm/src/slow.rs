@@ -125,11 +125,18 @@ pub unsafe extern "C" fn ibex_slow_write_barrier(state: *mut VmState, container_
     let mut vm_guard = unsafe { vm_from_state(state) };
     let vm: &mut Vm = &mut vm_guard;
     vm.sync_heap_from_state();
+    let charged = vm.heap.remembered_charged_bytes;
     vm.heap.remember_container(HeapPtr32::new(container_off));
     if vm.heap.remembered_overflow {
         vm.state.nursery_end = vm.state.nursery_ptr;
     } else if vm.heap.is_poisoned() {
         vm.state.status = DISPATCH_OOM;
+    } else if vm.heap.remembered_charged_bytes != charged {
+        // The remembered set grew. C allocates up to `nursery_end` unchecked, so that must not
+        // include the bytes just charged.
+        let left = vm.heap.max_heap_bytes.saturating_sub(vm.heap.charged_bytes());
+        let end = vm.state.nursery_ptr.saturating_add(left.min(u32::MAX as usize) as u32);
+        vm.state.nursery_end = vm.state.nursery_end.min(end);
     }
 }
 
@@ -1217,6 +1224,8 @@ pub unsafe extern "C" fn ibex_slow_get_by_val(
     if obj.is_object() {
         let ptr = obj.as_ptr().unwrap();
         let hdr = unsafe { *(vm.heap.ptr_to_raw(ptr) as *const CellHeader) };
+        // The name is a string that the VM keeps, so the cache can hold it.
+        let key = if key.is_undefined() && hdr.kind() == Some(CellKind::Object) { Value::from_string(vm.state.typeof_strs[0]) } else { key };
         if key.is_symbol() && let Some(r) = crate::object_fast::fast_get_by_val_symbol(vm, obj, ptr, hdr, key) { return r; }
         if key.is_number() && let Some(r) = crate::modules_rt::fast_get_by_val_i16(vm, obj, ptr, hdr, key) { return r; }
         match hdr.kind() {

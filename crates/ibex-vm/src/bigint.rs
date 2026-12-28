@@ -716,18 +716,27 @@ impl PartialOrd for BigIntVal {
 /// Allocate a `BigIntCell` on the VM heap (inline `i64` if it fits, else external limb store).
 pub fn alloc_bigint(vm: &mut Vm, val: &BigIntVal) -> Result<Value, OutOfMemory> {
     if let Some(i) = val.to_i64_exact() {
-        let ptr = vm.alloc_gc(core::mem::size_of::<BigIntCell>())?;
-        unsafe {
-            let cell = vm.heap.ptr_to_raw(ptr) as *mut BigIntCell;
-            (*cell).header = CellHeader::new(CellKind::BigInt, 0, 0, 0);
-            (*cell).inline_i64 = i;
-            (*cell).ept_handle = 0;
-            (*cell).ept_pad = 0;
-        }
-        return Ok(Value::from_bigint(ptr));
+        return alloc_inline(vm, i);
     }
-    let mut bytes = Vec::with_capacity(val.limbs.len() * 4);
-    for &w in &val.limbs {
+    alloc_limbs(vm, val.neg, &val.limbs)
+}
+
+fn alloc_inline(vm: &mut Vm, i: i64) -> Result<Value, OutOfMemory> {
+    let ptr = vm.alloc_gc(core::mem::size_of::<BigIntCell>())?;
+    unsafe {
+        let cell = vm.heap.ptr_to_raw(ptr) as *mut BigIntCell;
+        (*cell).header = CellHeader::new(CellKind::BigInt, 0, 0, 0);
+        (*cell).inline_i64 = i;
+        (*cell).ept_handle = 0;
+        (*cell).ept_pad = 0;
+    }
+    Ok(Value::from_bigint(ptr))
+}
+
+/// The same for magnitudes that need an external limb store.
+fn alloc_limbs(vm: &mut Vm, neg: bool, limbs: &[u32]) -> Result<Value, OutOfMemory> {
+    let mut bytes = Vec::with_capacity(limbs.len() * 4);
+    for &w in limbs {
         bytes.extend_from_slice(&w.to_le_bytes());
     }
     // Allocate and root a placeholder inline `BigIntCell` BEFORE `alloc_external_gc` so a
@@ -746,8 +755,8 @@ pub fn alloc_bigint(vm: &mut Vm, val: &BigIntVal) -> Result<Value, OutOfMemory> 
         .vm()
         .alloc_external_gc(bytes.into_boxed_slice(), ibex_heap::EPT_KIND_BIGINT)?;
     let ptr = scope.get_ptr(h_cell);
-    let sign_bit = if val.neg { 0x8000_0000u32 } else { 0u32 };
-    let extra = sign_bit | (val.limbs.len() as u32 & 0x7FFF_FFFF);
+    let sign_bit = if neg { 0x8000_0000u32 } else { 0u32 };
+    let extra = sign_bit | (limbs.len() as u32 & 0x7FFF_FFFF);
     unsafe {
         let cell = scope.vm_ref().heap.ptr_to_raw(ptr) as *mut BigIntCell;
         (*cell).header = CellHeader::new(CellKind::BigInt, FLAG_EXTERNAL, 1, extra);
@@ -782,6 +791,64 @@ pub fn read_bigint(vm: &Vm, ptr: HeapPtr32) -> BigIntVal {
     }
 }
 
+/// The number in a cell when it fits, which most do. Reading it takes no list of limbs.
+///
+/// @ref LLP 0003#1-gc-cell-extensions-ibex-heap--ibex-vm — small magnitudes calculate in an `i128`
+fn read_small(vm: &Vm, ptr: HeapPtr32) -> Option<i128> {
+    let cell = unsafe { &*(vm.heap.ptr_to_raw(ptr) as *const BigIntCell) };
+    if cell.header.aux() == 0 {
+        return Some(cell.inline_i64.into());
+    }
+    let n = (cell.header.extra & 0x7FFF_FFFF) as usize;
+    if n > 4 {
+        return None;
+    }
+    // The bytes are copied before anything can allocate or free a store.
+    let raw = unsafe { vm.heap.ept.resolve_subslice(cell.ept_handle, ibex_heap::EPT_KIND_BIGINT, 0, n * 4) };
+    let raw = raw.unwrap_or(&[]);
+    let mut bytes = [0; 16];
+    bytes[..raw.len()].copy_from_slice(raw);
+    let mag = i128::try_from(u128::from_le_bytes(bytes)).ok()?;
+    Some(if cell.header.extra & 0x8000_0000 != 0 { -mag } else { mag })
+}
+
+fn alloc_small(vm: &mut Vm, n: i128) -> Result<Value, OutOfMemory> {
+    if let Ok(n) = i64::try_from(n) {
+        return alloc_inline(vm, n);
+    }
+    let mag = n.unsigned_abs();
+    let limbs = [mag as u32, (mag >> 32) as u32, (mag >> 64) as u32, (mag >> 96) as u32];
+    alloc_limbs(vm, n < 0, &limbs[..limbs.iter().rposition(|&w| w != 0).map_or(0, |last| last + 1)])
+}
+
+/// `x op y` when all three numbers fit. `None` leaves the rest and every error to `BigIntVal`.
+fn small_op(op: u32, x: i128, y: i128) -> Option<i128> {
+    use crate::coerce::*;
+    match op {
+        BINOP_ADD_N => x.checked_add(y),
+        BINOP_SUB => x.checked_sub(y),
+        BINOP_MUL => x.checked_mul(y),
+        BINOP_DIV => x.checked_div(y),
+        BINOP_MOD => x.checked_rem(y),
+        BINOP_BIT_AND => Some(x & y),
+        BINOP_BIT_OR => Some(x | y),
+        BINOP_BIT_XOR => Some(x ^ y),
+        BINOP_SHL if (0..127).contains(&y) => Some(x << y).filter(|r| r >> y == x),
+        BINOP_SHR if y >= 0 => Some(x >> y.min(127)),
+        _ => None,
+    }
+}
+
+/// An operator on two BigInts without lists of limbs, or `None` when a number is too large for that.
+pub(crate) fn small_binop(vm: &mut Vm, op: u32, a: Value, b: Value) -> Option<Result<Value, OutOfMemory>> {
+    if !a.is_bigint() || !b.is_bigint() {
+        return None;
+    }
+    let (x, y) = (read_small(vm, a.as_ptr()?)?, read_small(vm, b.as_ptr()?)?);
+    let n = small_op(op, x, y)?;
+    Some(alloc_small(vm, n))
+}
+
 pub fn bigint_to_string(vm: &Vm, ptr: HeapPtr32, radix: u32) -> String {
     read_bigint(vm, ptr).to_radix_string(radix)
 }
@@ -790,11 +857,17 @@ pub fn bigint_eq(vm: &Vm, a: HeapPtr32, b: HeapPtr32) -> bool {
     if a == b {
         return true;
     }
-    read_bigint(vm, a) == read_bigint(vm, b)
+    match (read_small(vm, a), read_small(vm, b)) {
+        (Some(x), Some(y)) => x == y,
+        _ => read_bigint(vm, a) == read_bigint(vm, b),
+    }
 }
 
 pub fn bigint_cmp(vm: &Vm, a: HeapPtr32, b: HeapPtr32) -> Ordering {
-    read_bigint(vm, a).cmp(&read_bigint(vm, b))
+    match (read_small(vm, a), read_small(vm, b)) {
+        (Some(x), Some(y)) => x.cmp(&y),
+        _ => read_bigint(vm, a).cmp(&read_bigint(vm, b)),
+    }
 }
 
 /// Builtin `BigInt(value)`.
@@ -842,5 +915,54 @@ mod tests {
         assert_eq!(p.shr(100), BigIntVal::from_i64(1));
         assert_eq!(BigIntVal::from_i64(-5).shr(1), BigIntVal::from_i64(-3));
         assert_eq!(BigIntVal::from_i64(-1).bit_and(&BigIntVal::from_i64(0xff)), BigIntVal::from_i64(0xff));
+    }
+    /// Both ways to calculate agree at every edge of the small one, also through the cells.
+    #[test]
+    fn small_numbers_agree_with_limbs() {
+        let mut vm = Vm::new(crate::VmConfig::default()).unwrap();
+        let mut numbers = Vec::new();
+        for bits in [0, 1, 31, 32, 33, 62, 63, 64, 65, 95, 96, 97, 126, 127, 128, 160] {
+            let p = BigIntVal::from_i64(1).shl(bits).unwrap();
+            for near in [p.sub(&BigIntVal::from_i64(1)), p.clone(), p.add(&BigIntVal::from_i64(5))] {
+                numbers.extend([near.negate(), near]);
+            }
+        }
+        numbers.push(BigIntVal::from_u64(0x9e37_79b9_7f4a_7c15));
+        let mut small = 0;
+        for x in &numbers {
+            for y in &numbers {
+                // A collection can move both cells, so each use reads them from the roots.
+                let saved = vm.push_root(Value::UNDEFINED);
+                let a = alloc_bigint(&mut vm, x).unwrap();
+                let a_root = vm.push_root(a);
+                let b = alloc_bigint(&mut vm, y).unwrap();
+                let b_root = vm.push_root(b);
+                let (pa, pb) = (vm.root_at(a_root).as_ptr().unwrap(), vm.root_at(b_root).as_ptr().unwrap());
+                assert_eq!(bigint_eq(&vm, pa, pb), x == y);
+                assert_eq!(bigint_cmp(&vm, pa, pb), x.cmp(y));
+                for op in 0..=crate::coerce::BINOP_USHR {
+                    use crate::coerce::*;
+                    let (a, b) = (vm.root_at(a_root), vm.root_at(b_root));
+                    let Some(got) = small_binop(&mut vm, op, a, b) else { continue };
+                    let want = match op {
+                        BINOP_ADD_N => x.add(y),
+                        BINOP_SUB => x.sub(y),
+                        BINOP_MUL => x.mul(y),
+                        BINOP_DIV => x.div_rem(y).unwrap().0,
+                        BINOP_MOD => x.div_rem(y).unwrap().1,
+                        BINOP_BIT_AND => x.bit_and(y),
+                        BINOP_BIT_OR => x.bit_or(y),
+                        BINOP_BIT_XOR => x.bit_xor(y),
+                        BINOP_SHL => x.shl_bigint(y).unwrap(),
+                        BINOP_SHR => x.shr_bigint(y).unwrap(),
+                        _ => panic!("no such operator for BigInts"),
+                    };
+                    assert_eq!(read_bigint(&vm, got.unwrap().as_ptr().unwrap()), want, "{x:?} {op} {y:?}");
+                    small += 1;
+                }
+                vm.pop_roots(saved);
+            }
+        }
+        assert!(small > 40_000, "{small}");
     }
 }

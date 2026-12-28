@@ -1185,11 +1185,13 @@ uint64_t ibex_jit_call_builtin(VmState *vm, uint32_t bid, const uint64_t *args, 
         const uint8_t *ap = cage + (uint32_t)a;
         uint32_t ameta, aproto, aprops;
         memcpy(&ameta, ap, 4); memcpy(&aproto, ap + 8, 4); memcpy(&aprops, ap + 16, 4);
-        if ((ameta & 0xffu) != CELL_ARRAY || aproto != vm->array_proto || aprops != 0u
-            || (argc >= 2u && args[1] == ETAG_TRUE && !ELEMENTS_HAVE_NO_HOLES(ameta >> 16))) {
+        int packed_only = argc >= 2u && args[1] == ETAG_TRUE;
+        int check = FROZEN_ARRAY_CHECK(ameta, aprops, packed_only);
+        if ((ameta & 0xffu) != CELL_ARRAY || aproto != vm->array_proto || (aprops != 0u && !check)
+            || (packed_only && !ELEMENTS_HAVE_NO_HOLES(ameta >> 16))) {
             return ETAG_FALSE;
         }
-        if (__builtin_expect(vm->fast_array_valid_epoch == vm->proto_epoch, 1)) return ETAG_TRUE;
+        if (__builtin_expect(!check && vm->fast_array_valid_epoch == vm->proto_epoch, 1)) return ETAG_TRUE;
     } else if (bid == BID_TO_PROPERTY_KEY && argc >= 1u) {
         if ((args[0] & PTAG_MASK) != PTAG_OBJECT) return args[0];
     } else if ((bid == BID_PRIVATE_BRAND_GET || bid == BID_PRIVATE_BRAND_HAS) && argc == 2u) {

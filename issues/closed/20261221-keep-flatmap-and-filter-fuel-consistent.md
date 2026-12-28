@@ -1,6 +1,7 @@
 # Keep flatMap and filter fuel consistent across callback compilation modes
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** The remaining effect is gone. MiniSearch costs 1,377,928 units with unlimited fuel and with a large grant in the interpreter, the JIT and both AOT backends, and also when an AOT build resumes every 997, 4,096, 9,997 or 32,768 units. The likely reason is the restart rule of LLP 0031.017, by which a call that does not fit in a grant hands back the fuel of its failed attempt; it was not tested separately. Tests: `preverification_preserves_flat_map_filter_fuel` and `calls_that_cost_more_than_a_grant_finish`. Measured on Linux x86-64.
 **Systems:** VM, AOT, Array callbacks, Fuel
 **Author:** Codex
 **Date:** 2026-12-21

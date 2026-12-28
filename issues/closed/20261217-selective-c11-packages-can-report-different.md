@@ -1,6 +1,7 @@
 # Selective C11 packages can report different fuel for the same bytecode
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** No longer reproduces on Linux x86-64. MiniSearch, PostCSS, Hono, React SSR and GraphQL ran with random native subsets of 10%, 30%, 50% and 90% (2,040 runs, with unlimited fuel, a large grant and steps of 997 and 4,096), and with each function native on its own (2,967 functions). Every run had the fuel and output of the interpreter. Prettier agrees with none, the default and all functions selected, and finishes with a 12 MiB heap in each case, so its memory question at 64 MiB did not come back either. The fixes came from several earlier changes and from the frozen-array fix that lands with this resolution. macOS ARM64 and the Android phones were not measured again.
 **Systems:** AOT, VM
 **Author:** Codex
 **Date:** 2026-12-17

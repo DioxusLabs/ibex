@@ -1252,7 +1252,7 @@ The original 50-function selection for MessagePack, XML and CSV reported 9,902,2
 | macOS M6 D | 0.975× (0.961–0.998) | No |
 | iOS 27.3 Simulator on M6 E | 0.977× (0.938–1.027) | No |
 
-The three stages ran 5,984 timed processes. The archive includes input substitutions, exclusive profile weights, selected function IDs, package hashes, per-round timings and per-app intervals. [Raw benchmark records](results-jitless-arm-67-percent.json) · [Remaining fuel discrepancies](../issues/20261217-selective-c11-packages-can-report-different.md)
+The three stages ran 5,984 timed processes. The archive includes input substitutions, exclusive profile weights, selected function IDs, package hashes, per-round timings and per-app intervals. [Raw benchmark records](results-jitless-arm-67-percent.json) · [Remaining fuel discrepancies](../issues/closed/20261217-selective-c11-packages-can-report-different.md)
 
 ## Native guest profiles on ARM64
 
@@ -2573,7 +2573,7 @@ The archive contains both JavaScript inputs for each selected application, its n
 
 Rebuilding the archived selections reproduced all three platform objects and executables byte for byte. The regression fixture passed in native and interpreter modes on all four targets under ordinary and stressed collection, with uninterrupted and stepped fuel. iOS timings used Simulator on an M6 Mac. [Package inputs and LLVM profiles](profiles-jitless-arm64-literal-initialization.tar.gz) · [Paired measurements, profile samples, accepted selections and hashes](results-jitless-arm-67-percent.json)
 
-A separate host matrix checked 1,588 values across object widths, boxed numbers, reference identity and string boundaries against Node.js. Direct calls agreed on output and fuel in both compiler modes with stressed collection and stepped fuel. A discrepancy involving array spread also occurred with the preceding compiler. [Spread-call fuel issue](../issues/20261217-align-spread-call-fuel-across-interpreted.md)
+A separate host matrix checked 1,588 values across object widths, boxed numbers, reference identity and string boundaries against Node.js. Direct calls agreed on output and fuel in both compiler modes with stressed collection and stepped fuel. A discrepancy involving array spread also occurred with the preceding compiler. [Spread-call fuel issue](../issues/closed/20261217-align-spread-call-fuel-across-interpreted.md)
 
 ## Which protocol functions benefit from AOT compilation?
 

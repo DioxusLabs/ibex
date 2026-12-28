@@ -1,6 +1,7 @@
 # Align spread-call fuel across interpreted and AOT closures
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** No longer reproduces. Spread, `fn.apply`, `Reflect.apply`, bound and proxied calls cost the same with an interpreted or a native callee, with unlimited fuel, a large grant and steps of 3, 50 and 4,096. In the GraphQL app each of the 1,387 functions was made native on its own, and all runs cost the 1,171,797 units of the interpreter. One GraphQL difference was still there and had another cause: builds with the JIT charged less for `map`, `filter`, `some`, `every` and `forEach` on a frozen array. That is fixed; see LLP 0007.021 section 2.2. Tests: `preverification_preserves_forwarded_call_fuel` and `frozen_arrays_cost_the_same_in_every_build`. Measured on Linux x86-64.
 **Systems:** VM, AOT, fuel
 **Author:** Codex
 **Date:** 2026-12-17
