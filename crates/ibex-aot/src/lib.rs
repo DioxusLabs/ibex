@@ -661,7 +661,7 @@ fn emit_single_tu(ibc_bytes: &[u8], prep: &PreparedModule<'_>, opts: &EmitOption
             Some(prep),
         );
     }
-    let lean = lean::plan(prep, opts, graph.members, leaves.fns.len());
+    let lean = lean::plan(prep, opts, graph.members, &leaves);
     if !lean.is_empty() { out += &lean::emit(prep, prefix, &lean); }
     emit_module_footer(&mut out, ibc_bytes, prep, opts, &lean);
     Ok(out)
@@ -991,7 +991,7 @@ fn compile_aot_sharded(
     let graph = prep.emit_typed(prefix, &call_hints, active_fb);
     call_hints.graph_roots = graph.roots;
     hdr += &graph.decls;
-    let lean = lean::plan(prep, emit_opts, graph.members, leaves.fns.len());
+    let lean = lean::plan(prep, emit_opts, graph.members, &leaves);
 
     // 2. Entry/dispatch shard: fast-leaf table + function table + embedded .ibc + main().
     let mut entry_c = String::with_capacity(ibc_bytes.len() * 6 + 8192);
