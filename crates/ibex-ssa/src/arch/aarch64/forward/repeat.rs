@@ -256,12 +256,12 @@ show();
 "#,
         super::transfer::WALK
     );
-    // Global declarations sort by name. Exercise the same selector
-    // both in an inline slot and past the end of the inline storage.
+    // Exercise the same selector both in an inline slot (a built-in name)
+    // and past the end of the inline storage.
     let mut overflow: String = (0..70).map(|i| format!("var a{i}={i};")).collect();
     overflow.push_str(
-        &src.replace("A.forward", "mode.forward")
-            .replace("var A=", "var mode="),
+        &src.replace("parseFloat.forward", "mode.forward")
+            .replace("var parseFloat=", "var mode="),
     );
     let no_head = src.replace("new Empty(),e,f", "e,new Edge(y,y),f");
     let expect_emission = crate::arch::aarch64::fields::enabled()

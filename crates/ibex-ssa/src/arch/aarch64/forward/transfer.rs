@@ -527,12 +527,13 @@ thread_local! {
 
 #[cfg(test)]
 pub(super) const WALK: &str = r#"
-// Keep the global in an inline slot. Global declarations sort by name.
-var A={forward:1};
+// Reuse a built-in name so the global is in an inline slot in every
+// build. New names can overflow: `web-apis` fills the inline slots.
+var parseFloat={forward:1};
 function Edge(a,b){this.a=a;this.b=b;this.mode=1;}
 function Pair(){}
-Pair.prototype.from=function(){return this.mode==A.forward?this.a:this.b;};
-Pair.prototype.to=function(){return this.mode==A.forward?this.b:this.a;};
+Pair.prototype.from=function(){return this.mode==parseFloat.forward?this.a:this.b;};
+Pair.prototype.to=function(){return this.mode==parseFloat.forward?this.b:this.a;};
 Edge.prototype=Object.create(Pair.prototype);
 Edge.prototype.copy=function(){this.to().n=this.from().n;};
 function Log(){}
@@ -577,8 +578,8 @@ try{h.run();}catch(err){print(err.name,nodes[11].n,nodes[12].n);}
 function check(){g.run();print(x.n,y.n,z.n,visits);}
 x.n=90;a.push(log);check();
 x.n=92;z.n=94;f.mode=-1;check();
-f.mode=1;A.forward=2;check();
-A.forward=1;x.n=2.5;check();
+f.mode=1;parseFloat.forward=2;check();
+parseFloat.forward=1;x.n=2.5;check();
 x.n=7;Object.freeze(z);
 try{g.run();throw 2;}catch(err){if(!(err instanceof TypeError))throw err;print(y.n,z.n,visits);}
 z=f.b={n:12};
@@ -616,7 +617,7 @@ fn affine_visit_restarts_at_the_first_uncommitted_row() {
         + r#"
 function Scale(a,b,k,t){this.mode=1;this.k=k;this.t=t;this.a=a;this.b=b;}
 Scale.prototype.copy=function(){
-  if(this.mode==A.forward) this.b.n=this.a.n*this.k.n+this.t.n;
+  if(this.mode==parseFloat.forward) this.b.n=this.a.n*this.k.n+this.t.n;
   else this.a.n=(this.b.n-this.t.n)/this.k.n;
 };
 Group.prototype.transform=function(){
