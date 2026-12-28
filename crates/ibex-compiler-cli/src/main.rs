@@ -32,7 +32,7 @@ use ibex_compile::{
 };
 
 const USAGE: &str = "Usage:
-  ibex3c <input.js|mjs|jsx|ts|tsx|-> [-o <output.ibc|bin|->] [--filename <name>] [--return-exports] [--emit-dts <out.d.ts>] [--admit] [--check-boundaries] [--check-all-casts] [--boundary-report-json] [--json|--diagnostics-json] [--max-source-mb <N>] [--max-ast-depth <N>] [--aot|--aot-size|--aot=size|--aot=speed|--aot=ssa] [--emit-obj <out.o> [--aot-inspect <new-dir>] [--aot-unit <name> --apple-target <macos|ios|ios-simulator>:<major.minor>]] [--target-cpu <cpu>] [--aot-select all|auto|observed|<manifest.json>|<file.cpuprofile>] [--aot-feedback <file.pgo>] [--aot-profile-generate|--aot-profile-use <file.profdata>] [--aot-text-budget-kb <N>] [--aot-text-report] [--aot-report] [--aot-report-json] [--emit-c <out.c>] [--ubsan] [--disasm] [--typescript] [--script] [--bundle] [-V|--version]
+  ibex3c <input.js|mjs|jsx|ts|tsx|-> [-o <output.ibc|bin|->] [--filename <name>] [--return-exports] [--emit-dts <out.d.ts>] [--admit] [--check-boundaries] [--check-all-casts] [--boundary-report-json] [--json|--diagnostics-json] [--max-source-mb <N>] [--max-ast-depth <N>] [--aot|--aot-size|--aot=size|--aot=speed|--aot=ssa] [--aot-no-lockdown] [--emit-obj <out.o> [--aot-inspect <new-dir>] [--aot-unit <name> --apple-target <macos|ios|ios-simulator>:<major.minor>]] [--target-cpu <cpu>] [--aot-select all|auto|observed|<manifest.json>|<file.cpuprofile>] [--aot-feedback <file.pgo>] [--aot-profile-generate|--aot-profile-use <file.profdata>] [--aot-text-budget-kb <N>] [--aot-text-report] [--aot-report] [--aot-report-json] [--emit-c <out.c>] [--ubsan] [--disasm] [--typescript] [--script] [--bundle] [-V|--version]
   ibex3c <input.ibx.ts|-> [--ibx] [--certify] [--certify-json] [--certify-strict] [--diagnostics-json] [--target native|js|ibc] [-o <out>] [--emit-c <out.c>] [--emit-h <out.h>] [--fast] [--ubsan] [--no-main] [--runner] [--ibx-prelude]
   ibex3c feedback <begin|note|need|checkpoint|ack|audit|preview|stage|send|delete|status|ask|local|always|never|cohort|reset-id|clear>";
 
@@ -53,6 +53,7 @@ struct Arguments {
     max_ast_depth: Option<usize>,
     aot: bool,
     aot_size: bool,
+    aot_no_lockdown: bool,
     ssa_aot: bool,
     emit_obj: Option<PathBuf>,
     aot_inspect: Option<PathBuf>,
@@ -91,6 +92,7 @@ fn arguments(args: impl IntoIterator<Item = OsString>) -> Result<Option<Argument
     let mut max_ast_depth = None;
     let mut aot = false;
     let mut aot_size = false;
+    let mut aot_no_lockdown = false;
     let mut ssa_aot = false;
     let mut emit_obj = None;
     let mut aot_inspect = None;
@@ -129,6 +131,7 @@ fn arguments(args: impl IntoIterator<Item = OsString>) -> Result<Option<Argument
                     max_ast_depth: None,
                     aot: false,
                     aot_size: false,
+                    aot_no_lockdown: false,
                     ssa_aot: false,
                     emit_obj: None,
                     aot_inspect: None,
@@ -257,6 +260,7 @@ fn arguments(args: impl IntoIterator<Item = OsString>) -> Result<Option<Argument
                 aot = true;
                 aot_size = true;
             }
+            Some("--aot-no-lockdown") => aot_no_lockdown = true,
             Some("--target-cpu") => {
                 let raw = args
                     .next()
@@ -387,6 +391,9 @@ fn arguments(args: impl IntoIterator<Item = OsString>) -> Result<Option<Argument
                 .into(),
         );
     }
+    if aot_no_lockdown && (ssa_aot || !aot && emit_c.is_none() && emit_obj.is_none()) {
+        return Err("--aot-no-lockdown requires --aot, --emit-c, or --emit-obj, without --aot=ssa".into());
+    }
     if output.is_none()
         && emit_c.is_none()
         && emit_obj.is_none()
@@ -441,6 +448,7 @@ fn arguments(args: impl IntoIterator<Item = OsString>) -> Result<Option<Argument
         max_ast_depth,
         aot,
         aot_size,
+        aot_no_lockdown,
         ssa_aot,
         emit_obj,
         aot_inspect,
@@ -775,6 +783,7 @@ fn run(args: Arguments) -> Result<(), RunFailure> {
         compile_mask,
         trim_subsystems: args.aot_size,
         pgo_feedback,
+        ordinary: args.aot_no_lockdown,
         ..ibex_aot::EmitOptions::default()
     };
 
@@ -1065,6 +1074,16 @@ mod tests {
     }
 
     #[test]
+    fn builds_for_unlocked_realms_are_explicit() {
+        let args = parse(&["in.mjs", "--aot", "-o", "app", "--aot-no-lockdown"]).unwrap().unwrap();
+        assert!(args.aot_no_lockdown && args.aot);
+        assert!(!parse(&["in.mjs", "--aot", "-o", "app"]).unwrap().unwrap().aot_no_lockdown);
+        for bad in [&["in.mjs", "-o", "app.ibc", "--aot-no-lockdown"][..], &["in.mjs", "--aot=ssa", "-o", "app", "--aot-no-lockdown"]] {
+            assert!(parse(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
     fn offline_profiles_are_explicit_speed_builds() {
         let args = ["in.mjs", "--aot", "-o", "app", "--aot-select", "observed", "--aot-feedback", "calls.pgo"];
         let train = parse(&[&args[..], &["--aot-profile-generate"]].concat()).unwrap().unwrap();
@@ -1098,6 +1117,7 @@ mod tests {
             max_ast_depth: None,
             aot: false,
             aot_size: false,
+            aot_no_lockdown: false,
             ssa_aot: false,
             emit_obj: None,
             aot_inspect: None,
