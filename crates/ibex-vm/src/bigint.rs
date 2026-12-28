@@ -688,10 +688,17 @@ impl BigIntVal {
         if self.is_zero() {
             return 0.0;
         }
-        let mut acc = 0.0f64;
-        for &w in self.limbs.iter().rev() {
-            acc = acc * 4294967296.0 + (w as f64);
+        // The top 64 bits decide the result. A bit for everything below them breaks ties, so that
+        // the conversion rounds only once.
+        let limbs = self.limbs.iter().rev().skip_while(|&&w| w == 0);
+        let (mut top, mut below, mut shift) = (0u64, false, 0u64);
+        for &w in limbs {
+            let room = top.leading_zeros().min(32);
+            top = top.unbounded_shl(room) | (u64::from(w) >> (32 - room));
+            below |= u64::from(w) & ((1 << (32 - room)) - 1) != 0;
+            shift += u64::from(32 - room);
         }
+        let acc = (top | u64::from(below)) as f64 * 2f64.powi(shift.min(2000) as i32);
         if self.neg { -acc } else { acc }
     }
 }
@@ -915,6 +922,25 @@ mod tests {
         assert_eq!(p.shr(100), BigIntVal::from_i64(1));
         assert_eq!(BigIntVal::from_i64(-5).shr(1), BigIntVal::from_i64(-3));
         assert_eq!(BigIntVal::from_i64(-1).bit_and(&BigIntVal::from_i64(0xff)), BigIntVal::from_i64(0xff));
+    }
+    #[test]
+    fn numbers_round_once() {
+        let one = BigIntVal::from_i64(1);
+        for bits in [54, 60, 64, 65, 96, 100, 128, 500, 1000] {
+            // Halfway between two numbers the even one wins, and any bit below decides otherwise.
+            let (p, half) = (one.shl(bits).unwrap(), one.shl(bits - 53).unwrap());
+            let (even, next) = (2f64.powi(bits as i32), 2f64.powi(bits as i32) * (1.0 + f64::EPSILON));
+            let tie = p.add(&half);
+            assert_eq!(tie.to_f64(), even, "{bits}");
+            assert_eq!(tie.sub(&one).to_f64(), even, "{bits}");
+            assert_eq!(tie.add(&one).to_f64(), next, "{bits}");
+            assert_eq!(tie.add(&one).negate().to_f64(), -next, "{bits}");
+        }
+        let limit = one.shl(1024).unwrap();
+        assert_eq!(limit.to_f64(), f64::INFINITY);
+        assert_eq!(limit.sub(&one.shl(970).unwrap()).to_f64(), f64::INFINITY);
+        assert_eq!(limit.sub(&one.shl(970).unwrap()).sub(&one).to_f64(), f64::MAX);
+        assert_eq!(one.shl(5000).unwrap().negate().to_f64(), f64::NEG_INFINITY);
     }
     /// Both ways to calculate agree at every edge of the small one, also through the cells.
     #[test]

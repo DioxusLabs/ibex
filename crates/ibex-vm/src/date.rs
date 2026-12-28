@@ -1114,7 +1114,7 @@ pub(crate) fn dispatch_date_and_locale(
             };
             #[cfg(feature = "intl")]
             {
-                crate::intl_bridge::format_number_locale(vm, n, args)
+                crate::intl_bridge::format_number_locale(vm, crate::coerce::NumericVal::Number(n), args)
             }
             #[cfg(not(feature = "intl"))]
             {

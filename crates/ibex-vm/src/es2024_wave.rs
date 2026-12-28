@@ -54,6 +54,16 @@ pub(crate) fn dispatch_wave(
         BuiltinId::BigIntAsIntN => builtin_bigint_as_n(vm, arg0, arg1, true),
         BuiltinId::BigIntAsUintN => builtin_bigint_as_n(vm, arg0, arg1, false),
         BuiltinId::BigIntValueOf => builtin_bigint_value_of(vm, this),
+        #[cfg(feature = "intl")]
+        BuiltinId::BigIntToLocaleString => {
+            let n = unbox_primitive(vm, this).unwrap_or(this);
+            if !n.is_bigint() {
+                return Err(vm.make_type_error("BigInt.prototype.toLocaleString requires a BigInt"));
+            }
+            let n = crate::coerce::NumericVal::BigInt(crate::bigint::read_bigint(vm, n.as_ptr().unwrap()));
+            crate::intl_bridge::format_number_locale(vm, n, args)
+        }
+        #[cfg(not(feature = "intl"))]
         BuiltinId::BigIntToLocaleString => builtin_bigint_to_string(vm, this, Value::UNDEFINED),
         BuiltinId::ReflectDefineProperty => builtin_reflect_define_property(vm, arg0, arg1, arg2),
         BuiltinId::ReflectGetOwnPropertyDescriptor => {
