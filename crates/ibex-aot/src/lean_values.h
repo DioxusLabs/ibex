@@ -405,14 +405,27 @@ LN_IN int ln_set_view(VmState *vm, uint32_t o, uint64_t h, uint32_t k, uint32_t 
     else { w = (uint32_t)((int32_t)v >> 3); memcpy(p, &w, 4); }
     return 1;
 }
-/* The element behind the last one, or the next one of an array that was made with its length. The runtime looks at longer
- * ones of those for numbers. */
+/* A hole of an array that has its room already, as `array_set` fills it. A long array that is filled in order can turn into
+ * one of numbers with its last element, and that is left to the runtime. */
+LN_LEAF_STORE int ln_set_hole(uint32_t o, uint32_t k, uint32_t v) {
+    LN_VM;
+    uint64_t h = LH(o);
+    uint32_t i = k >> 3, n = (uint32_t)(h >> 32), st = LF(o + OFF_ARR_STORAGE), len = LF(st + OFF_SVA_LEN);
+    if ((uint32_t)h >> 16 != 2u || i >= n || i >= LH(st) >> 32 || (i == len && i + 1u == n && n > 255u) || !ln_clean(vm, o)
+        || LF(o + OFF_ARR_PROPS) != 0 || !ln_takes(vm, st, LH(st), v)) return 0;
+    for (uint32_t hole = len; hole < i; hole++) LF(st + OFF_SVA_SLOTS + hole * 4u) = SV_EMPTY;
+    LF(st + OFF_SVA_SLOTS + i * 4u) = v;
+    if (i >= len) LF(st + OFF_SVA_LEN) = i + 1u;
+    return 1;
+}
+/* The element behind the last one, or the next one of an array that was made with its length. */
 LN_LEAF_STORE int ln_set_next(uint32_t o, uint32_t k, uint32_t v) {
     LN_VM;
     uint64_t h = LH(o);
     uint32_t i = k >> 3, n = (uint32_t)(h >> 32), st = LF(o + OFF_ARR_STORAGE);
-    if (UNLIKELY(i >= LH(st) >> 32) || UNLIKELY(i != LF(st + OFF_SVA_LEN)) || UNLIKELY(!ln_clean(vm, o)) || UNLIKELY(LF(o + OFF_ARR_PROPS) != 0)
-        || UNLIKELY(!((uint32_t)h >> 16 == 1u ? i == n : i < n && i < 255u)) || UNLIKELY(!ln_takes(vm, st, LH(st), v))) return 0;
+    if (UNLIKELY(i != LF(st + OFF_SVA_LEN)) || UNLIKELY((uint32_t)h >> 16 == 2u && i > 254u)) return ln_set_hole(o, k, v);
+    if (UNLIKELY(i >= LH(st) >> 32) || UNLIKELY(!ln_clean(vm, o)) || UNLIKELY(LF(o + OFF_ARR_PROPS) != 0)
+        || UNLIKELY(!((uint32_t)h >> 16 == 1u ? i == n : i < n)) || UNLIKELY(!ln_takes(vm, st, LH(st), v))) return 0;
     LF(st + OFF_SVA_SLOTS + i * 4u) = v;
     LF(st + OFF_SVA_LEN) = i + 1u;
     if (i == n) LH(o) = h + (UINT64_C(1) << 32);

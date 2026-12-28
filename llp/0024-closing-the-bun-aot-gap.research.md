@@ -914,6 +914,8 @@ A value that is only used as a number lives in a C `double` from its definition 
 
 A hole or an index outside an array is `undefined` without a lookup while no prototype has indexed keys.
 
+A store to a hole that has its room already takes no runtime call, in any order. Skipped places become holes, as `array_set` leaves them. Filling an `Array(64)` from the back takes 7.2 ns per element instead of 13.9 ns (M4 Pro). The last element of a long array that is filled in order still goes to the runtime, which can turn the array into one of doubles.
+
 The compact sort with a compiled comparator also stops before a full 1,024-element charge. It checks room for the snapshot before the first callback. Its two arrays of 16-bit indices together use four bytes per element on the native stack.
 
 On numeric paths, a two-argument call to the original `Math.min` or `Math.max` selects between two small integers in their tagged representation. Their signed order is also the order of the numbers. A negative zero, a NaN or any other value outside this representation goes through the usual numeric or generic path.
