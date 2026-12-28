@@ -15,7 +15,7 @@ use crate::shape::{PROP_DEFAULT, PROP_ENUMERABLE, PropDesc, SHAPE_FLAG_ITERATOR}
 use crate::string::string_parts;
 use crate::vm::Vm;
 use ibex_heap::{
-    ArrayCell, CellHeader, CellKind, CollectionCell, ElementsKind, FLAG_FROZEN,
+    ArrayCell, CellHeader, CellKind, CollectionCell, ElementsKind, FLAG_CELL_IS_PROTO, FLAG_FROZEN,
     FLAG_IMMUTABLE_PROTO, NativeFnCell, ObjectCell, OutOfMemory, SmallValueArrayCell, object_size,
 };
 use ibex_value::{HeapPtr32, SmallValue, Value};
@@ -749,6 +749,17 @@ fn mark_exhausted(vm: &mut Vm, iter_ptr: HeapPtr32, kind_raw: i32) {
     }
 }
 
+/// Whether the only side property is the `length` that freezing adds in JIT builds.
+/// @ref LLP 0007.021#22-guarded-array-hof-compiler-inlining-ibex-compilesrcarray_hof_inliners-exprrs-fast_pathsrs —
+/// other builds freeze with the header alone. Rejecting the array here would change the fuel.
+fn only_frozen(vm: &Vm, arr: &ArrayCell) -> bool {
+    cfg!(feature = "jit") && arr.header.meta & FLAG_FROZEN != 0 && arr.header.meta & FLAG_CELL_IS_PROTO == 0 && {
+        // SAFETY: the side properties of a live array are a live object.
+        let shape = unsafe { (*(vm.heap.ptr_to_raw(arr.props) as *const ObjectCell)).header.extra };
+        vm.shapes.lookup(shape, vm.wk.length).is_some() && vm.shapes.get(shape).prop_count == 1
+    }
+}
+
 /// `BuiltinId::IsFastArray(val, packed_only?)`: true iff `val` is a standard `Array`
 /// with unmodified `Array.prototype[Symbol.iterator]` and unmodified iterator protocol.
 pub fn builtin_is_fast_array(vm: &mut Vm, args: &[Value]) -> Value {
@@ -760,11 +771,13 @@ pub fn builtin_is_fast_array(vm: &mut Vm, args: &[Value]) -> Value {
     let arr = unsafe { &*(vm.heap.ptr_to_raw(ptr) as *const ArrayCell) };
     if arr.header.kind() != Some(CellKind::Array)
         || arr.proto != vm.roots.intrinsics.array_proto
-        || !arr.props.is_null()
     {
         return Value::FALSE;
     }
     let packed_only = args.get(1).copied() == Some(Value::TRUE);
+    if !arr.props.is_null() && !(packed_only && only_frozen(vm, arr)) {
+        return Value::FALSE;
+    }
     if packed_only {
         let ek = arr.header.aux();
         let no_holes = ek == ElementsKind::PackedDouble as u16 || ek == ElementsKind::PackedValues as u16;

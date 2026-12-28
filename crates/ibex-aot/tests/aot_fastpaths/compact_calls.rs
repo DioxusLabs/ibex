@@ -1470,3 +1470,27 @@ print([pts.length, dedupPairs(pts), dedupPairs(mixed), direct.length, mm.join(",
     assert!(c.contains("ln_box_many("), "expected ln_box_many in generated C");
     super::in_op::check_parity("compact_double_push2_seq_minmax", &src);
 }
+
+/// @ref LLP 0024#247-numbers-and-elements — reads behind the end of a string, and reads with the key that they give.
+#[test]
+fn aot_compact_calls_read_behind_a_string_ubsan() {
+    super::in_op::check_parity("compact_behind_string", &large(r#"
+function at(o, k) { return o[k]; }
+function sum(masks, text, n) { let s = 0; for (let i = 0; i < n; i++) s = (s << 1 | 1) ^ masks[text[i]]; return s; }
+const plain = { a: 1, b: 2 }, own = { a: 1, undefined: 3 }, none = Object.create(null);
+let calls = 0;
+const inherits = Object.create(own), getter = { get undefined() { calls++; return 40 + calls; } };
+const proxy = new Proxy({}, { get(t, k) { return typeof k + ":" + k; } });
+const texts = ["abab", "", "\u20ac\u0416", "a" + String(plain.a) + "bcdefghijklmnopqrstuvwxyz".repeat(3)];
+const holders = [plain, own, none, inherits, getter, proxy, new String("xy"), [1, 2], Object.assign([1], { undefined: 6 }), x => x, new Uint8Array(3), 5, true, "str"];
+for (let round = 0; round < 3; round++) {
+    print(texts.map(t => sum(plain, t, 9) + "/" + sum(own, t, 9)).join());
+    print(holders.map(o => String(at(o, undefined))).join(), calls);
+    print(texts.map(t => [0, 1, 2, 3, 4, 500, -1, 1.5, 2 ** 31, "1", "length", undefined].map(k => String(at(t, k))).join()).join("|"));
+    if (round === 0) own.b = 5;
+    if (round === 1) { delete own.undefined; plain.undefined = 9; }
+}
+for (const o of [null, undefined]) try { at(o, undefined); } catch (e) { print(e.name); }
+for (const p of [String.prototype, Object.prototype]) try { p[500] = 1; print("changed"); } catch (e) { print(e.name, at("ab", 500)); }
+"#));
+}

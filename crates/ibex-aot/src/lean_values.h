@@ -201,8 +201,10 @@ LN_LEAF_STORE uint32_t ln_at_index(uint32_t o, uint32_t k) {
         }
         if (TAG(o) == STAG_STRING) {
             uint32_t s = o - STAG_STRING;
-            return !(LH(s) & FLAG_TWO_BYTE) && str_raw_view(vm, cage, cage + s, (uint32_t)LH(s), &data, &units, &bytes) && i < units && data[i] < 128u && vm->ascii_chars[data[i]] != 0
-                ? vm->ascii_chars[data[i]] | STAG_STRING : SV_EMPTY;
+            if (!str_raw_view(vm, cage, cage + s, (uint32_t)LH(s), &data, &units, &bytes)) return SV_EMPTY;
+            /* No prototype of a string has an element, and none can get one. */
+            if (i >= units) return SV_UNDEFINED;
+            return !(LH(s) & FLAG_TWO_BYTE) && data[i] < 128u && vm->ascii_chars[data[i]] != 0 ? vm->ascii_chars[data[i]] | STAG_STRING : SV_EMPTY;
         }
         /* The table of the string keys holds those of plain objects too. */
         if (TAG(o) == 0 && (uint8_t)LH(o) == CELL_OBJECT) {
@@ -219,8 +221,11 @@ LN_LEAF_STORE uint32_t ln_at_index(uint32_t o, uint32_t k) {
     return TAG(k) == STAG_SMI && TAG(o) == 0 && (uint8_t)LH(o) == CELL_ARRAY && ln_clean(vm, o) && !(LH(o) & FLAG_ARRAY_HAS_INDEX_PROPS)
         && ((int32_t)k < 0 ? (int32_t)k >> 3 >= INT16_MIN && LF(o + OFF_ARR_PROPS) == 0 : i >= LH(o) >> 32 || (uint32_t)LH(o) >> 16 != 0) ? SV_UNDEFINED : SV_EMPTY;
 }
+LN_LEAF_STORE uint32_t lq_at(uint32_t o, uint32_t k);
+/* `o[undefined]`, as after a read behind the end of a string: the property with that name. */
+LN_LEAF_STORE uint32_t ln_at_undefined(uint32_t o) { LN_VM; return TAG(o) == 0 && (uint8_t)LH(o) == CELL_OBJECT ? lq_at(o, vm->typeof_strs[0] | STAG_STRING) : SV_EMPTY; }
 /* What `ln_at` does not find, unless that needs a call. */
-LN_BY_NAME(lq_at, LN_GET, LIKELY(TAG(k) == STAG_SMI) ? ln_at_index(o, k) : TAG(k) == STAG_SYM_OR_CAP ? ln_at_symbol(o, k) : SV_EMPTY)
+LN_BY_NAME(lq_at, LN_GET, LIKELY(TAG(k) == STAG_SMI) ? ln_at_index(o, k) : TAG(k) == STAG_SYM_OR_CAP ? ln_at_symbol(o, k) : k == SV_UNDEFINED ? ln_at_undefined(o) : SV_EMPTY)
 LN_NI uint32_t ln_gbv(LRoot *top, uint32_t o, uint32_t k) {
     LN_VM;
     uint32_t v = ln_at(cage, o, k);

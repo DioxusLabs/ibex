@@ -696,8 +696,8 @@ paired gap to Bun on handlers. By contrast, removing 1.72 million GraphQL
 return records after forwarding their fields saved another 0.46% of
 process instructions. Guarded early majors reduced Search peak footprint
 from 65.03 to 17.94 MB but raised it by 34% on a retained graph. Keep
-the collector policy unchanged and investigate the [charge trace](../issues/20261222-audit-transient-charges-entering-major-collection.md)
-and [Search fuel change](../issues/20261222-account-for-the-search-fuel-change.md).
+the collector policy unchanged and investigate the [charge trace](../issues/closed/20261222-audit-transient-charges-entering-major-collection.md)
+and [Search fuel change](../issues/closed/20261222-account-for-the-search-fuel-change.md).
 The local evidence is in `target/bun-aot-0038.011/`.
 
 ## 22. Dependent addresses and Prettier document walks (2026-12-22)
@@ -912,7 +912,7 @@ Together this takes the reconciler from 10.63 to 9.96 ms per iteration and serve
 
 A value that is only used as a number lives in a C `double` from its definition to its uses, so loops over fractions allocate no boxes. A comparison of two such values still tries small integers first. A constant operand of a bitwise operator is part of the code. An element of a typed array or of an array of doubles goes there directly, and a store of such a number does too. The checks are those of the interpreter: a live buffer of a fixed length, an index inside it, and storage that is neither shared nor frozen.
 
-A hole or an index outside an array is `undefined` without a lookup while no prototype has indexed keys.
+A hole or an index outside an array is `undefined` without a lookup while no prototype has indexed keys. An index behind the end of a string always is, because the prototypes of a string are frozen in every realm that compact code runs in. Loops that scan too far then often use that `undefined` as a key. Such a read of a plain object looks for the name `"undefined"` in the table of string keys. Together the two take Fuse.js, where 45% of the keyed reads are of this kind, from 39.9 to 18.5 ms per iteration (M4 Pro).
 
 A store to a hole that has its room already takes no runtime call, in any order. Skipped places become holes, as `array_set` leaves them. Filling an `Array(64)` from the back takes 7.2 ns per element instead of 13.9 ns (M4 Pro). The last element of a long array that is filled in order still goes to the runtime, which can turn the array into one of doubles.
 
