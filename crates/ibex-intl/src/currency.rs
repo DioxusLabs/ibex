@@ -16,7 +16,12 @@ use icu_experimental::dimension::provider::currency::{
     symbols::{CurrencyDecimalSymbolsV1, CurrencySymbolsV1},
 };
 use icu_experimental::provider::Baked;
-use icu_locale::{Locale, subtags::language};
+use icu_locale::{
+    Locale,
+    fallback::LocaleFallbacker,
+    locale,
+    subtags::{language, region},
+};
 use icu_provider::prelude::*;
 
 /// The number of fraction digits that CLDR gives for a currency.
@@ -29,12 +34,15 @@ pub(crate) fn fraction_digits(currency: CurrencyType) -> u8 {
 pub(crate) struct CurrencyPatterns {
     patterns: DataPayload<CurrencyEssentialsV1>,
     symbol: String,
+    /// The symbol with the space that the pattern does not have.
+    spaced_symbol: String,
     starts_with_letter: bool,
     ends_with_letter: bool,
 }
 
 impl CurrencyPatterns {
     pub fn try_new(locale: &Locale, currency: CurrencyType) -> Result<Self, DataError> {
+        let locale = &with_euro_layout(locale, currency);
         let data_locale = CurrencyEssentialsV1::make_locale(locale.into());
         // Some locales have other patterns for the numbering system of a `-u-nu-` extension.
         let prefs = DecimalFormatterPreferences::from(locale);
@@ -43,7 +51,7 @@ impl CurrencyPatterns {
             .map(|id| load(id).allow_identifier_not_found())
             .transpose()?
             .flatten();
-        let patterns = match with_numbering_system {
+        let patterns: DataPayload<CurrencyEssentialsV1> = match with_numbering_system {
             Some(res) => res,
             None => load(DataIdentifierBorrowed::for_locale(&data_locale))?,
         }
@@ -73,8 +81,20 @@ impl CurrencyPatterns {
             }
             None => (currency.iso_code().to_string(), true, true),
         };
+        // UTS 35 `currencySpacing`: the pattern of `en-ZA` for letters has no space, so add it. All
+        // patterns with the symbol after the number have one.
+        let layout = patterns
+            .get()
+            .get_positive(starts_with_letter, ends_with_letter)
+            .interpolate_to_string(("0", "¤"));
+        let space = if ends_with_letter && layout.contains("¤0") {
+            "\u{a0}"
+        } else {
+            ""
+        };
         Ok(Self {
             patterns,
+            spaced_symbol: format!("{symbol}{space}"),
             symbol,
             starts_with_letter,
             ends_with_letter,
@@ -85,9 +105,13 @@ impl CurrencyPatterns {
     pub fn apply(&self, minus: &str, number: &str, is_finite: bool) -> String {
         let patterns = self.patterns.get();
         // A space separates letters from digits only, so there is none in `CHFNaN`.
-        let starts = is_finite && self.starts_with_letter;
-        let ends = is_finite && self.ends_with_letter;
-        let values = (number, self.symbol.as_str());
+        let (symbol, starts, ends) = if is_finite {
+            let symbol = &self.spaced_symbol;
+            (symbol, self.starts_with_letter, self.ends_with_letter)
+        } else {
+            (&self.symbol, false, false)
+        };
+        let values = (number, symbol.as_str());
         // Some locales have a pattern for negative amounts that includes the sign: `CHF-1.00`.
         let with_sign = if minus.is_empty() {
             None
@@ -102,6 +126,31 @@ impl CurrencyPatterns {
             }
         }
     }
+}
+
+/// The locale that has the layout of `EUR` amounts for `locale`.
+///
+/// CLDR has a pattern for only this currency in `en-150`: `€1.00`, but `1.00 £`. ICU joins it to the
+/// separators of `en-150` in all child locales, for example `en-DE`. ICU4X does not have this
+/// pattern, but it is the one of `en`. `en-AT` has a pattern of its own.
+fn with_euro_layout(locale: &Locale, currency: CurrencyType) -> Locale {
+    let mut result = locale.clone();
+    if currency.iso_code() == "EUR"
+        && locale.id.language == language!("en")
+        && locale.id.region != Some(region!("AT"))
+    {
+        let europe = locale!("en-150").into();
+        let mut parents = LocaleFallbacker::new()
+            .for_config(Default::default())
+            .fallback_for((&locale.id).into());
+        while !parents.get().is_unknown() && *parents.get() != europe {
+            parents.step();
+        }
+        if *parents.get() == europe {
+            result.id.region = None;
+        }
+    }
+    result
 }
 
 /// Load data that is in the binary, without a log message if it is not there.
@@ -127,7 +176,7 @@ pub(crate) fn decimal_formatter(
     // In these locales all currencies have other separators than plain numbers, for example
     // `€ 1.234,50` and `1 234,5`. ICU4X does not have this data (unicode-org/icu4x#8300), but
     // another locale has the same separators for plain numbers.
-    let mut locale = locale.clone();
+    let mut locale = with_euro_layout(locale, currency);
     match (locale.id.language.as_str(), locale.id.region) {
         ("de", Some(region)) if region.as_str() == "AT" => locale.id.region = None,
         ("fr", Some(region)) if region.as_str() == "CH" => locale.id.language = language!("de"),
@@ -214,6 +263,15 @@ mod tests {
             ("fr-CH", "CHF", 1234.5, "1'234.50\u{a0}CHF"),
             ("pt-CV", "CVE", 1234.5, "1234$50\u{a0}\u{200b}"),
             ("en-US", "CHF", 1234.5, "CHF\u{a0}1,234.50"),
+            ("en-ZA", "CHF", 1234.5, "CHF\u{a0}1\u{a0}234,50"),
+            ("en-ZA", "ZAR", -1234.5, "-R\u{a0}1\u{a0}234,50"),
+            ("en-ZA", "EUR", 1234.5, "€1\u{a0}234,50"),
+            ("en-ZA", "CHF", f64::INFINITY, "CHF∞"),
+            ("en-150", "EUR", 1234.5, "€1,234.50"),
+            ("en-150", "GBP", 1234.5, "1,234.50\u{a0}£"),
+            ("en-DE", "EUR", -1234.5, "-€1,234.50"),
+            ("en-DE", "GBP", 1234.5, "1.234,50\u{a0}£"),
+            ("en-AT", "EUR", 1234.5, "€\u{a0}1.234,50"),
             ("en-US", "CHF", f64::NAN, "CHFNaN"),
             ("en-US", "CHF", f64::NEG_INFINITY, "-CHF∞"),
             ("en-US", "XCG", 1234.5, "Cg.\u{a0}1,234.50"),

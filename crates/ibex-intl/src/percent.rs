@@ -4,7 +4,7 @@
 
 use crate::currency::load;
 use icu_experimental::dimension::provider::percent::DecimalPercentV1;
-use icu_locale::Locale;
+use icu_locale::{Locale, subtags::language};
 use icu_provider::prelude::*;
 
 /// The patterns that join the percent sign to a number.
@@ -22,6 +22,7 @@ impl PercentPatterns {
         // CLDR has another sign for the two sets of Arabic digits, but ICU4X 0.7 has only the one
         // for Latin digits (unicode-org/icu4x#8896).
         let sign = match zero {
+            "\u{660}" if locale.id.language == language!("ckb") => Some("\u{a0}\u{66a}"),
             "\u{660}" => Some("\u{66a}\u{61c}"),
             "\u{6f0}" => Some("\u{66a}"),
             _ => None,
@@ -67,6 +68,7 @@ mod tests {
             ("sv-SE", -12.34, "\u{2212}1\u{a0}234\u{a0}%"),
             ("ar", -12.34, "\u{200e}-1,234\u{200e}%\u{200e}"),
             ("ar-EG", -12.34, "\u{61c}-١٬٢٣٤\u{66a}\u{61c}"),
+            ("ckb", -12.34, "\u{200f}-١٬٢٣٤\u{a0}\u{66a}"),
             ("ar-SA", 12.34, "١٬٢٣٤\u{66a}\u{61c}"),
             ("fa-IR", -12.34, "\u{200e}\u{2212}۱٬۲۳۴\u{66a}"),
             ("fa-IR-u-nu-latn", 12.34, "1,234%"),
