@@ -6,9 +6,9 @@ import { join, resolve } from 'node:path';
 const ROOT = resolve(import.meta.dir, '..');
 const DIST = join(ROOT, 'dist');
 const SITE_URL = 'https://ibex.expo.dev';
-const TITLE = 'Ibex — The fastest JIT-less TypeScript VM, made for pairing with Rust';
+const TITLE = 'Ibex — The fastest TypeScript interpreter, made for pairing with Rust';
 const DESCRIPTION =
-  'Ibex is an open source, embeddable, JIT-less TypeScript and JavaScript VM written in Rust by Expo — #1 JIT-less VM on v8-v7 with zero-copy Rust ↔ TS data sharing.';
+  'Ibex is an open source, embeddable, JIT-less TypeScript and JavaScript VM written in Rust by Expo — #1 interpreter on v8-v7 with zero-copy Rust ↔ TS data sharing.';
 const OG_IMAGE_URL = `${SITE_URL}/og-image.png`;
 
 const read = (file) => readFileSync(join(ROOT, file), 'utf8');
@@ -160,7 +160,7 @@ const faqJsonLd = {
       name: 'How does Ibex compare to Hermes, QuickJS, and Bun?',
       acceptedAnswer: {
         '@type': 'Answer',
-        text: 'On Apple M5 Ultra running the standard v8-v7 suite, Ibex AOT scores 6,882 and the Ibex interpreter scores 6,552 — ahead of Hermes (5,191), V8 JIT-less (4,587), JSC JIT-less (3,255), and QuickJS (2,963). Bun uses a full multi-tier JIT (93,038 on v8-v7) with a ~96 MiB binary, whereas Ibex stays ~2.7–2.8 MiB stripped without a JIT and transfers 10,000 Rust ↔ TS objects in 197 µs push / 58.3 µs pull (up to 28× faster than V8).',
+        text: 'On Apple M5 Ultra running the standard v8-v7 suite, the Ibex interpreter scores 6,552 — ahead of Hermes (5,191), V8 JIT-less (4,587), JSC JIT-less (3,255), and QuickJS (2,963). Bun uses a full multi-tier JIT (93,038 on v8-v7) with a ~96 MiB binary, whereas Ibex stays ~2.7–2.8 MiB stripped without a JIT and transfers 10,000 Rust ↔ TS objects in 197 µs push / 58.3 µs pull (up to 28× faster than V8).',
       },
     },
     {
@@ -213,12 +213,12 @@ const socialTags = [
   `<meta property="og:image:type" content="image/png">`,
   `<meta property="og:image:width" content="1200">`,
   `<meta property="og:image:height" content="630">`,
-  `<meta property="og:image:alt" content="Ibex mascot and wordmark — The fastest JIT-less TypeScript VM, made for pairing with Rust">`,
+  `<meta property="og:image:alt" content="Ibex mascot and wordmark — The fastest TypeScript interpreter, made for pairing with Rust">`,
   `<meta name="twitter:card" content="summary_large_image">`,
   `<meta name="twitter:title" content="${TITLE}">`,
   `<meta name="twitter:description" content="${DESCRIPTION}">`,
   `<meta name="twitter:image" content="${OG_IMAGE_URL}">`,
-  `<meta name="twitter:image:alt" content="Ibex mascot and wordmark — The fastest JIT-less TypeScript VM, made for pairing with Rust">`,
+  `<meta name="twitter:image:alt" content="Ibex mascot and wordmark — The fastest TypeScript interpreter, made for pairing with Rust">`,
   `<script type="application/ld+json">${safeJsonLd(softwareJsonLd)}</script>`,
   `<script type="application/ld+json">${safeJsonLd(faqJsonLd)}</script>`,
 ].join('');

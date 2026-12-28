@@ -1,5 +1,5 @@
 {
-  "name": "Ibex — The fastest JIT-less TypeScript VM, made for pairing with Rust",
+  "name": "Ibex — The fastest TypeScript interpreter, made for pairing with Rust",
   "lang": "en",
   "app": {
     "id": "dev.expo.ibex.website",

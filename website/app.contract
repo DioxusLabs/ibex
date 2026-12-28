@@ -59,7 +59,7 @@ component App:
       box-sizing="border-box"
     ):
       head(
-        title="Ibex — The fastest JIT-less TypeScript VM, made for pairing with Rust",
+        title="Ibex — The fastest TypeScript interpreter, made for pairing with Rust",
         description="Ibex is an embeddable, AOT-compilable, fuel-metered TypeScript and JavaScript VM written in Rust."
       )
 
@@ -168,7 +168,7 @@ component App:
             margin-bottom=20
           ):
             text(
-              "The fastest JIT-less TypeScript VM\nMade for pairing with Rust",
+              "The fastest TypeScript interpreter\nMade for pairing with Rust",
               font-size=32,
               line-height=1.14,
               letter-spacing=-1.0,
@@ -213,7 +213,7 @@ component App:
           ):
             h2("V8 Benchmark Suite v7", font-size=14, font-weight=600, margin-top=0, margin-bottom=2)
             text(
-              "Standard v8-v7 (bench-v8) composite score across 7 JIT-less JavaScript VMs on Apple M5 Ultra. Higher is faster.",
+              "Standard v8-v7 (bench-v8) composite score across 6 JavaScript interpreters on Apple M5 Ultra. Higher is faster.",
               color=(dark ? "#a1a3ad" : "#606570")
             )
 
@@ -226,16 +226,16 @@ component App:
               margin-bottom=22
             ):
               column:
-                text("6,882", font-size=16, font-weight=600, line-height=1.2, margin-bottom=1, font-variant-numeric="tabular-nums")
-                text("Ibex AOT · #1 JIT-less VM", font-size=12, line-height=1.3, color=(dark ? "#a1a3ad" : "#606570"))
-              column:
                 text("6,552", font-size=16, font-weight=600, line-height=1.2, margin-bottom=1, font-variant-numeric="tabular-nums")
-                text("Ibex interpreter · 1.43× V8-noJIT", font-size=12, line-height=1.3, color=(dark ? "#a1a3ad" : "#606570"))
+                text("Ibex · #1 interpreter", font-size=12, line-height=1.3, color=(dark ? "#a1a3ad" : "#606570"))
+              column:
+                text("1.26×", font-size=16, font-weight=600, line-height=1.2, margin-bottom=1, font-variant-numeric="tabular-nums")
+                text("vs Hermes · 1.43× V8 JIT-less", font-size=12, line-height=1.3, color=(dark ? "#a1a3ad" : "#606570"))
               column:
                 text("2.21×", font-size=16, font-weight=600, line-height=1.2, margin-bottom=1, font-variant-numeric="tabular-nums")
-                text("Faster than QuickJS · 1.26× Hermes", font-size=12, line-height=1.3, color=(dark ? "#a1a3ad" : "#606570"))
+                text("vs QuickJS · 2.01× JSC JIT-less", font-size=12, line-height=1.3, color=(dark ? "#a1a3ad" : "#606570"))
 
-            // JIT-less VM bars
+            // Interpreter bars
             column(testId="v8-jitless-results", padding-top=4):
               for r in v8Jitless key=r.id:
                 view(
@@ -317,7 +317,7 @@ component App:
               li:
                 text("Higher is better. Standard v8-v7 (bench-v8) suite: geometric mean across Richards, DeltaBlue, Crypto, RayTrace, EarleyBoyer, RegExp, Splay, and NavierStokes.")
               li:
-                text("Measured sequentially on Apple M5 Ultra (macOS arm64): Ibex & Ibex AOT built with Clang + Rust PGO (--max-heap-mb 512, --no-lockdown), Hermes 1.0.0 HBC (-O), Node.js v24.21 (--jitless and JIT), system JSC (--useJIT=false), QuickJS 2026-06-04, Boa 0.22.0, and Bun 1.4.2.")
+                text("Measured sequentially on Apple M5 Ultra (macOS arm64): Ibex interpreter built with Clang + Rust PGO (--max-heap-mb 512, --no-lockdown), Hermes 1.0.0 HBC (-O), Node.js v24.21 (--jitless and JIT), system JSC (--useJIT=false), QuickJS 2026-06-04, Boa 0.22.0, and Bun 1.4.2.")
 
           // Best of both worlds + 4-rung ladder
           column(gap=18, color=(dark ? "#a1a3ad" : "#606570"), line-height=1.6):
@@ -552,7 +552,7 @@ component App:
               text("Compile .ts, .tsx, and .js in a single pass via Oxc with no bundler or tsc step. Ships as a ~2.7–2.8 MiB stripped PGO runtime (~1.2–1.8 MiB minimal arm64 release) using ~4 MiB cold RAM, runs on iOS without JIT, and links 0 bytes for unused crates.", color=(dark ? "#a1a3ad" : "#606570"))
             article:
               h3("Selective native AOT, on demand", font-size=14, font-weight=600, margin-top=0, margin-bottom=5)
-              text("Compile whole modules or auto-selected hot functions ahead of time to native C11 machine code. Matches JIT-class speed on app workloads and DataView scans with exact interpreter fuel parity and zero JIT.", color=(dark ? "#a1a3ad" : "#606570"))
+              text("Compile whole modules or auto-selected hot functions ahead of time to native C11 machine code, with exact interpreter fuel parity and zero JIT.", color=(dark ? "#a1a3ad" : "#606570"))
             article:
               h3("Microsecond sandboxes built for AI agents", font-size=14, font-weight=600, margin-top=0, margin-bottom=5)
               text("Reset an isolated TypeScript realm in ~20–25 µs without containers or subprocesses. Emit live .d.ts tool definitions, return structured JSON envelopes, and checkpoint, fork, or roll back heap state instantly.", color=(dark ? "#a1a3ad" : "#606570"))
@@ -578,7 +578,7 @@ component App:
               text("Ibex is an open source project built by [Expo](https://expo.dev) to power [Exact](https://exact.expo.dev/) across iOS, Android, macOS, and the web, as well as standalone Rust and TypeScript tooling.", markup="markdown", color=(dark ? "#a1a3ad" : "#606570"))
             article:
               h3("How does Ibex compare to Hermes, QuickJS, and Bun?", font-size=14, font-weight=600, margin-top=0, margin-bottom=5)
-              text("On Apple M5 Ultra running the standard v8-v7 suite, Ibex AOT scores 6,882 and the Ibex interpreter scores 6,552 — ahead of Hermes (5,191), V8 JIT-less (4,587), JSC JIT-less (3,255), and QuickJS (2,963). Bun uses a full multi-tier JIT (93,038 on v8-v7) with a ~96 MiB binary, whereas Ibex stays ~2.7–2.8 MiB stripped without a JIT and transfers 10,000 Rust ↔ TS objects in 197 µs push / 58.3 µs pull (up to 28× faster than V8).", color=(dark ? "#a1a3ad" : "#606570"))
+              text("On Apple M5 Ultra running the standard v8-v7 suite, the Ibex interpreter scores 6,552 — ahead of Hermes (5,191), V8 JIT-less (4,587), JSC JIT-less (3,255), and QuickJS (2,963). Bun uses a full multi-tier JIT (93,038 on v8-v7) with a ~96 MiB binary, whereas Ibex stays ~2.7–2.8 MiB stripped without a JIT and transfers 10,000 Rust ↔ TS objects in 197 µs push / 58.3 µs pull (up to 28× faster than V8).", color=(dark ? "#a1a3ad" : "#606570"))
             article:
               h3("Does Ibex work on iOS without a JIT?", font-size=14, font-weight=600, margin-top=0, margin-bottom=5)
               text("Yes. Ibex has no JIT by design, so .ibc bytecode runs on iOS with full App Store compliance and supports dynamic over-the-air updates. Build-time native AOT (--aot and .ibx.ts) can also be linked ahead of time into iOS binaries.", color=(dark ? "#a1a3ad" : "#606570"))

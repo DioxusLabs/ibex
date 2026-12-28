@@ -390,6 +390,20 @@ body.dark a.cta:hover {
 .plain-link {
   text-decoration: none;
 }
+.stars {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.stars[hidden] {
+  display: none;
+}
+.stars svg {
+  width: 12px;
+  height: 12px;
+}
 .jit-label {
   font-size: 11px;
   font-weight: 600;
