@@ -6,28 +6,33 @@
 //!
 //! @ref LLP 0005.005#2-deterministic-hostenv-complete-date-unicode-p-and-opt-in-icu4x-intl — opt-in pure-Rust icu4x Intl
 
-use fixed_decimal::{Decimal, SignedRoundingMode, UnsignedRoundingMode};
+use fixed_decimal::{Decimal, Sign, SignedRoundingMode, UnsignedRoundingMode};
 use icu_calendar::{Date, Gregorian, types::RataDie};
 use icu_datetime::{
     DateTimeFormatterPreferences, FixedCalendarDateTimeFormatter, NoCalendarFormatter, fieldsets,
     options::{Length, TimePrecision, YearStyle},
 };
 use icu_decimal::{
-    DecimalFormatter, DecimalFormatterPreferences,
+    DecimalFormatter,
     options::{DecimalFormatterOptions, GroupingStrategy},
 };
+use icu_experimental::dimension::currency::CurrencyType;
 use icu_locale::{Locale, LocaleCanonicalizer};
 use icu_time::{DateTime, Time};
 use std::borrow::Cow;
 use std::fmt;
 use writeable::Writeable;
 
+mod currency;
+use currency::CurrencyPatterns;
 mod list_format;
 pub use list_format::{
     ListFormatOptions, ListJoiner, ListLiterals, ListStyle, ListType, ResolvedListFormatOptions,
 };
 mod locale;
 pub use locale::{LOCALE_FIELDS, LocaleBuilder, expand_locale, locale_direction, locale_field};
+mod percent;
+use percent::PercentPatterns;
 mod plural_rules;
 pub use plural_rules::{PluralRulesOptions, PluralSelector, ResolvedPluralRulesOptions};
 mod supported_locales;
@@ -152,32 +157,18 @@ pub struct ResolvedNumberFormatOptions {
     pub maximum_fraction_digits: u8,
 }
 
+/// What a [`NumberStyle`] adds to a number.
+enum StylePatterns {
+    Decimal,
+    Percent(PercentPatterns),
+    Currency(CurrencyPatterns),
+}
+
 pub struct NumberFormatter {
-    locale: Locale,
     resolved: ResolvedNumberFormatOptions,
     inner: DecimalFormatter,
-}
-
-fn currency_default_digits(code: &str) -> u8 {
-    match code {
-        "JPY" | "KRW" | "VND" | "CLP" | "ISK" => 0,
-        "BHD" | "JOD" | "KWD" | "OMR" | "TND" => 3,
-        _ => 2,
-    }
-}
-
-fn currency_symbol(code: &str) -> Option<&'static str> {
-    match code {
-        "USD" => Some("$"),
-        "EUR" => Some("€"),
-        "GBP" => Some("£"),
-        "JPY" | "CNY" => Some("¥"),
-        "KRW" => Some("₩"),
-        "INR" => Some("₹"),
-        "CAD" => Some("CA$"),
-        "AUD" => Some("A$"),
-        _ => None,
-    }
+    minus: String,
+    patterns: StylePatterns,
 }
 
 /// ECMA-402 `SetNumberFormatDigitOptions` for the fraction digits. An explicit maximum also
@@ -236,21 +227,20 @@ impl NumberFormatter {
                 let raw = opts.currency.as_deref().ok_or_else(|| {
                     IntlError::Type("Currency code is required with currency style.".to_string())
                 })?;
-                if raw.len() != 3 || !raw.bytes().all(|b| b.is_ascii_alphabetic()) {
-                    return Err(IntlError::Range(format!("Invalid currency code: {raw}")));
-                }
-                Some(raw.to_ascii_uppercase())
+                let code = CurrencyType::try_from_str(raw)
+                    .map_err(|_| IntlError::Range(format!("Invalid currency code: {raw}")))?;
+                Some(code)
             }
             _ => None,
         };
 
-        let (def_min, def_max) = match opts.style {
-            NumberStyle::Decimal => (0u8, 3u8),
-            NumberStyle::Percent => (0u8, 0u8),
-            NumberStyle::Currency => {
-                let d = currency_default_digits(currency.as_deref().unwrap_or("USD"));
+        let (def_min, def_max) = match (opts.style, currency) {
+            (_, Some(currency)) => {
+                let d = currency::fraction_digits(currency);
                 (d, d)
             }
+            (NumberStyle::Percent, _) => (0u8, 0u8),
+            _ => (0u8, 3u8),
         };
 
         let (min_frac, max_frac) = resolve_fraction_digits(
@@ -265,22 +255,45 @@ impl NumberFormatter {
         } else {
             GroupingStrategy::Never
         });
-        let prefs = DecimalFormatterPreferences::from(&locale);
-        let inner = DecimalFormatter::try_new(prefs, dec_opts)
-            .or_else(|_| DecimalFormatter::try_new(Default::default(), dec_opts))
-            .map_err(|e| IntlError::Range(format!("DecimalFormatter init failed: {e}")))?;
+        let init_failed = |e| IntlError::Range(format!("NumberFormat init failed: {e}"));
+        let inner = match currency {
+            Some(currency) => currency::decimal_formatter(&locale, currency, dec_opts),
+            None => DecimalFormatter::try_new((&locale).into(), dec_opts),
+        }
+        .or_else(|_| DecimalFormatter::try_new(Default::default(), dec_opts))
+        .map_err(init_failed)?;
+
+        // The sign is part of the number format of the locale: `sv` has U+2212, and `he` has a
+        // direction mark before the hyphen. No locale has a part of it after the number.
+        let mut decimal = Decimal::from(0);
+        let zero = inner.format(&decimal).write_to_string().into_owned();
+        decimal.sign = Sign::Negative;
+        let negative_zero = inner.format(&decimal).write_to_string().into_owned();
+        let minus = negative_zero.strip_suffix(&zero).unwrap_or("-").to_string();
+
+        let patterns = match (opts.style, currency) {
+            (_, Some(currency)) => {
+                CurrencyPatterns::try_new(&locale, currency).map(StylePatterns::Currency)
+            }
+            (NumberStyle::Percent, _) => {
+                PercentPatterns::try_new(&locale, &zero).map(StylePatterns::Percent)
+            }
+            _ => Ok(StylePatterns::Decimal),
+        }
+        .map_err(init_failed)?;
 
         Ok(Self {
-            locale,
             resolved: ResolvedNumberFormatOptions {
                 locale: locale_str,
                 style: opts.style,
-                currency,
+                currency: currency.map(|currency| currency.iso_code().to_string()),
                 use_grouping,
                 minimum_fraction_digits: min_frac,
                 maximum_fraction_digits: max_frac,
             },
             inner,
+            minus,
+            patterns,
         })
     }
 
@@ -347,43 +360,22 @@ impl NumberFormatter {
         &self.resolved
     }
 
-    fn apply_style(&self, sign: &str, num_str: &str) -> String {
-        match self.resolved.style {
-            NumberStyle::Decimal => format!("{sign}{num_str}"),
-            NumberStyle::Percent => {
-                let lang = self.locale.id.language.as_str();
-                if matches!(lang, "fr" | "de" | "es" | "ru" | "sv" | "fi") {
-                    format!("{sign}{num_str}\u{00A0}%")
-                } else {
-                    format!("{sign}{num_str}%")
-                }
-            }
-            NumberStyle::Currency => {
-                let code = self.resolved.currency.as_deref().unwrap_or("USD");
-                let sym = currency_symbol(code);
-                let lang = self.locale.id.language.as_str();
-                if matches!(lang, "de" | "fr" | "es" | "it" | "ru" | "sv" | "fi") {
-                    match sym {
-                        Some(s) => format!("{sign}{num_str}\u{00A0}{s}"),
-                        None => format!("{sign}{num_str}\u{00A0}{code}"),
-                    }
-                } else {
-                    match sym {
-                        Some(s) => format!("{sign}{s}{num_str}"),
-                        None => format!("{sign}{code}\u{00A0}{num_str}"),
-                    }
-                }
-            }
+    /// Add the minus sign, and the percent sign or the currency, to a number without a sign.
+    fn apply_style(&self, negative: bool, number: &str, is_finite: bool) -> String {
+        let minus = if negative { self.minus.as_str() } else { "" };
+        match &self.patterns {
+            StylePatterns::Decimal => format!("{minus}{number}"),
+            StylePatterns::Percent(percent) => percent.apply(minus, number),
+            StylePatterns::Currency(currency) => currency.apply(minus, number, is_finite),
         }
     }
 
     pub fn format(&self, value: f64) -> String {
         if value.is_nan() {
-            return self.apply_style("", "NaN");
+            return self.apply_style(false, "NaN", false);
         }
         if !value.is_finite() {
-            let sign = if value.is_sign_negative() { "-" } else { "" };
-            return self.apply_style(sign, "∞");
+            return self.apply_style(value.is_sign_negative(), "∞", false);
         }
 
         self.format_decimal(value.is_sign_negative(), decimal_from_f64(value.abs()))
@@ -414,8 +406,7 @@ impl NumberFormatter {
             ),
         );
         let num_str = self.inner.format(&dec).write_to_string().into_owned();
-        let sign = if neg { "-" } else { "" };
-        self.apply_style(sign, &num_str)
+        self.apply_style(neg, &num_str, true)
     }
 }
 
@@ -1117,7 +1108,7 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(nf_jpy.format(1200.0), "¥1,200");
+        assert_eq!(nf_jpy.format(1200.0), "￥1,200");
 
         // Percent
         let nf_pct = NumberFormatter::try_new(
