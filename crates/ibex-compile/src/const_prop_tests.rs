@@ -1068,6 +1068,16 @@ function benchMain() { return make()()(); }
 }
 
 #[test]
+fn captured_using_literal_keeps_its_binding() {
+    compile_and_verify("function f() { using x = null; return () => x; }");
+}
+
+#[test]
+fn captured_await_using_literal_keeps_its_binding() {
+    compile_and_verify("async function f() { await using x = null; return () => x; }");
+}
+
+#[test]
 fn literal_captures_observe_hoisting_writes_and_shared_bindings() {
     let source = r#"
 function early() {

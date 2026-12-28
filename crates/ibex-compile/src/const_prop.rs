@@ -538,7 +538,9 @@ impl<'a> Analysis<'a> {
                         | VariableDeclarationKind::Let
                         | VariableDeclarationKind::Var
                 ) {
+                    // Resource disposal still needs the binding even for a literal initializer.
                     prefix_pure = false;
+                    continue;
                 }
                 for decl in &vd.declarations {
                     if let BindingPattern::BindingIdentifier(id) = &decl.id
