@@ -887,6 +887,9 @@ in the concatenated function bodies. A separate entry mark from
 encodings. Collection updates the closure and skips the marks.
 
 Stack capture walks the same published prefix as collection, in reverse.
+The first capture makes a table of where each function ends, and a binary
+search in it finds the function of a position. Walking all functions for
+each frame took 45% of the time of a program that makes many errors.
 `Error.captureStackTrace(o, f)` skips through the actual closure `f`,
 including inside copied functions (§24.10), where each copy keeps its
 closure in its own root slot. Two calls of the same function body can

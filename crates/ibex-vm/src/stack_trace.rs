@@ -86,14 +86,12 @@ fn compact_frames(vm: &Vm) -> Vec<(usize, Vec<CompactSite>)> {
 
 /// Each position is a byte offset from the start of the module's function bodies.
 fn compact_position(module: &crate::vm::LoadedModule, site: &CompactSite) -> Option<(u32, Option<u32>, Value)> {
-    let mut at = site.position;
-    let view = module.view();
-    for id in 0..module.num_functions() {
-        let meta = view.function_meta(id as u32)?;
-        if at < meta.code_len { return Some((id as u32, Some(at), site.closure)); }
-        at -= meta.code_len;
-    }
-    None
+    let ends = module.fn_ends.get_or_init(|| {
+        module.function_code_lens().scan(0u32, |end, len| { *end = end.checked_add(len)?; Some(*end) }).collect()
+    });
+    let id = ends.partition_point(|&end| end <= site.position);
+    let start = id.checked_sub(1).map_or(0, |before| ends[before]);
+    (id < ends.len()).then(|| (id as u32, Some(site.position - start), site.closure))
 }
 
 /// Format a V8-compatible stack trace string from the currently active `Vm` frame stack.
