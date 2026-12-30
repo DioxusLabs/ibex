@@ -2,7 +2,7 @@
 use super::await_executor;
 #[cfg(feature = "jit")]
 use super::initializer;
-#[cfg(all(not(feature = "jit"), target_arch = "aarch64", any(target_os = "macos", target_os = "ios", target_os = "android")))]
+#[cfg(all(not(feature = "jit"), target_arch = "aarch64", any(target_os = "macos", target_os = "ios", target_os = "watchos", target_os = "android")))]
 use super::interpreter;
 use crate::vm::{Vm, VmError};
 use ibex_bc::{ModuleView, verify_function_cached};
@@ -98,7 +98,7 @@ impl Vm {
                     crate::rest_index::classify(f, code, handlers);
                 }
                 crate::record_diff::classify(f, code, handlers);
-                #[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
+                #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos", target_os = "android"))]
                 if f.pad0 == 0 {
                     interpreter::classify(f, code, &view, classify, fn_id);
                 }

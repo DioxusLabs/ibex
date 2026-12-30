@@ -4,7 +4,7 @@
     feature = "jit",
     all(
         target_arch = "aarch64",
-        any(target_os = "macos", target_os = "ios", target_os = "android")
+        any(target_os = "macos", target_os = "ios", target_os = "watchos", target_os = "android")
     )
 ))]
 

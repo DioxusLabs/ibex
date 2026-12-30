@@ -16,7 +16,7 @@ mod constructor;
 #[cfg(feature = "jit")]
 mod initializer;
 #[cfg(all(target_arch = "aarch64", not(feature = "jit")))]
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos", target_os = "android"))]
 mod interpreter;
 #[cfg(feature = "ssa-abi")]
 mod edit_rows;
