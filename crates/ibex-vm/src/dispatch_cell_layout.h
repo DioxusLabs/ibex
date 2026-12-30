@@ -152,7 +152,8 @@ _Static_assert(sizeof(IbexRelativeProof) == 24 * sizeof(uint32_t), "VmState rela
  * the same interpreter even when the binary includes the JIT. */
 #if defined(__aarch64__) && \
     (defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__) || \
-     (!defined(IBEX_JIT) && (defined(__ANDROID__) || defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__))))
+     (!defined(IBEX_JIT) && (defined(__ANDROID__) || defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__) || \
+                             defined(__ENVIRONMENT_WATCH_OS_VERSION_MIN_REQUIRED__))))
 #define IBEX_ARM64_INTERP_FAST_PATHS 1
 #endif
 
