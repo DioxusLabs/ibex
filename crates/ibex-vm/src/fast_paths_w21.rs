@@ -648,6 +648,29 @@ mod tests {
         }
     }
 
+    // Expected output from Node. The first call and GC stress take the general path.
+    #[test]
+    fn splice_truncates_a_fractional_start_before_testing_its_sign() {
+        let src = r#"
+            const out = [];
+            for (const start of [-0, -0.5, 0.5, -1.5, -2.9, -3.5, 1.9]) {
+                for (const make of [() => [1.5, 2.5, 3.5], () => ["a", "b", "c"]]) {
+                    const one = make(), rest = make();
+                    out.push([one.splice(start, 1), one, rest.splice(start), rest].join("/"));
+                }
+            }
+            out.push([[].splice(-0.5, 1).length, [1, 2].splice(0, 0.9).length].join("/"));
+            globalThis.__out = out.join(" ");
+        "#;
+        let first = "1.5/2.5,3.5/1.5,2.5,3.5/ a/b,c/a,b,c/";
+        let second = "2.5/1.5,3.5/2.5,3.5/1.5 b/a,c/b,c/a";
+        let last = "3.5/1.5,2.5/3.5/1.5,2.5 c/a,b/c/a,b";
+        let expected = [first, first, first, last, second, first, second, "0/0"].join(" ");
+        for gc_stress in [false, true] {
+            let (mut vm, val) = run_vm(src, gc_stress);
+            assert_eq!(vm.format_value(val), expected, "gc_stress={gc_stress}");
+        }
+    }
 
     #[test]
     fn wave24_in_obj_str_obj_hash_epoch_gen_open_close_spread_findlast_rest6_bool_byval() {

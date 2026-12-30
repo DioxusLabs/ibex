@@ -309,74 +309,12 @@ fn builtin_number_to_exponential(vm: &mut Vm, this: Value, arg0: Value) -> Resul
             .map_err(|_| vm.make_range_error("oom"))?;
         return Ok(Value::from_string(p));
     }
-    let out = match f_val {
-        Some(f) => {
-            if !(0.0..=100.0).contains(&f) {
-                return Err(vm.make_range_error("toExponential() argument must be between 0 and 100"));
-            }
-            format_exponential_fixed(x, f as usize)
-        }
-        None => ibex_value::js_f64_to_exponential(x),
-    };
+    if f_val.is_some_and(|f| !(0.0..=100.0).contains(&f)) {
+        return Err(vm.make_range_error("toExponential() argument must be between 0 and 100"));
+    }
+    let out = ibex_value::js_f64_to_exponential(x, f_val.map(|f| f as usize));
     let p = vm.alloc_str(&out).map_err(|_| vm.make_range_error("oom"))?;
     Ok(Value::from_string(p))
-}
-
-fn format_exponential_fixed(x: f64, digits: usize) -> String {
-    let sign = if x < 0.0 { "-" } else { "" };
-    let ax = x.abs();
-    if ax == 0.0 {
-        return if digits == 0 {
-            "0e+0".to_string()
-        } else {
-            format!("0.{}e+0", "0".repeat(digits))
-        };
-    }
-    let raw = format!("{ax:.105e}");
-    let (mant, exp_str) = raw.split_once('e').unwrap_or((&raw, "0"));
-    let mut exp: i32 = exp_str.parse().unwrap_or(0);
-    let mut digs: Vec<u8> = mant.bytes().filter(|&b| b != b'.').collect();
-    let keep = digits + 1;
-    if digs.len() > keep {
-        // ES2024 round-half-away-from-zero (ties go up).
-        let round_up = digs[keep] >= b'5';
-        digs.truncate(keep);
-        if round_up {
-            let mut carry = true;
-            for d in digs.iter_mut().rev() {
-                if *d < b'9' {
-                    *d += 1;
-                    carry = false;
-                    break;
-                }
-                *d = b'0';
-            }
-            if carry {
-                digs.insert(0, b'1');
-                digs.pop();
-                exp += 1;
-            }
-        }
-    } else {
-        while digs.len() < keep {
-            digs.push(b'0');
-        }
-    }
-    let mut out = String::with_capacity(keep + 10);
-    out.push_str(sign);
-    out.push(digs[0] as char);
-    if digits > 0 {
-        out.push('.');
-        for &d in &digs[1..] {
-            out.push(d as char);
-        }
-    }
-    if exp >= 0 {
-        out.push_str(&format!("e+{exp}"));
-    } else {
-        out.push_str(&format!("e{exp}"));
-    }
-    out
 }
 
 /// ES2024 §21.1.3.5 `Number.prototype.toPrecision(precision)`
@@ -400,41 +338,7 @@ fn builtin_number_to_precision(vm: &mut Vm, this: Value, arg0: Value) -> Result<
     if !(1.0..=100.0).contains(&p_num) {
         return Err(vm.make_range_error("toPrecision() argument must be between 1 and 100"));
     }
-    let prec = p_num as usize;
-    let out = if x == 0.0 {
-        if prec == 1 {
-            "0".to_string()
-        } else {
-            format!("0.{}", "0".repeat(prec - 1))
-        }
-    } else {
-        let sign = if x < 0.0 { "-" } else { "" };
-        let ax = x.abs();
-        let frac = prec - 1;
-        let raw = format!("{ax:.frac$e}");
-        let (mant, exp_str) = raw.split_once('e').unwrap_or((&raw, "0"));
-        let exp: i32 = exp_str.parse().unwrap_or(0);
-        if exp < -6 || exp >= prec as i32 {
-            if exp >= 0 {
-                format!("{sign}{mant}e+{exp}")
-            } else {
-                format!("{sign}{mant}e{exp}")
-            }
-        } else {
-            let digits: String = mant.chars().filter(|&c| c != '.').collect();
-            if exp >= 0 {
-                let int_len = (exp + 1) as usize;
-                if int_len >= digits.len() {
-                    format!("{sign}{digits}{}", "0".repeat(int_len - digits.len()))
-                } else {
-                    format!("{sign}{}.{}", &digits[..int_len], &digits[int_len..])
-                }
-            } else {
-                let zeros = (-exp - 1) as usize;
-                format!("{sign}0.{}{digits}", "0".repeat(zeros))
-            }
-        }
-    };
+    let out = ibex_value::js_f64_to_precision(x, p_num as usize);
     let p = vm.alloc_str(&out).map_err(|_| vm.make_range_error("oom"))?;
     Ok(Value::from_string(p))
 }
