@@ -1,4 +1,4 @@
-//! Regressions for spec edges that upstream test262 caught on 2026-12-17.
+//! Regressions for spec edges that upstream test262 caught.
 
 use ibex_compile::{CompileOptions, compile_source};
 use ibex_vm::{Vm, VmConfig};
@@ -300,6 +300,23 @@ G G G undefined 7 undefined true
 H H 4 undefined undefined H true
 Z
 ReferenceError"#,
+    );
+}
+
+#[test]
+fn substr_converts_the_length_when_the_start_is_past_the_end() {
+    check(
+        r#"
+        const log = [];
+        const len = { valueOf() { log.push("len"); return 1; } };
+        const bad = { valueOf() { throw new RangeError("len"); } };
+        const at = (s, start, length) => { try { return `"${s.substr(start, length)}"`; } catch (e) { return e.name; } };
+        const out = [];
+        for (const [s, start] of [["", 0], ["", undefined], ["abc", 3], ["abc", Infinity], ["abc", 1]])
+            out.push([at(s, start, len), at(s, start, bad), at(s, start, Symbol()), at(s, start, 1n), at(s, start, 2)].join());
+        return `${out.join("|")}|${log.length}`;
+        "#,
+        r#""",RangeError,TypeError,TypeError,""|"",RangeError,TypeError,TypeError,""|"",RangeError,TypeError,TypeError,""|"",RangeError,TypeError,TypeError,""|"b",RangeError,TypeError,TypeError,"bc"|5"#,
     );
 }
 

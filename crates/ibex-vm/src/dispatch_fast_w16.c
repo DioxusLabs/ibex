@@ -399,11 +399,6 @@ static int ibex_try_str_substr_fast(
         else if (d >= (double)slen) start = (int64_t)slen;
         else { start = (int64_t)trunc(d); if (start < 0) start += (int64_t)slen; }
     }
-    if (start >= (int64_t)slen) {
-        if (vm->empty_str == 0u) return 0;
-        *out_res = PTAG_STRING | (uint64_t)vm->empty_str;
-        return 1;
-    }
     int64_t cnt = (int64_t)slen - start;
     if (slow_argc >= 2u && slow_args[1] != ETAG_UNDEFINED) {
         if (slow_args[1] >= FIRST_TAG_BITS) return 0;
